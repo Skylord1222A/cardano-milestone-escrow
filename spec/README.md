@@ -21,5 +21,7 @@ against: if the code and the spec disagree, one of them is wrong.
 
 ## Documents
 
+- [`escrow.md`](escrow.md): the milestone escrow / DAO treasury lock protocol —
+  one core, two flows (client/freelancer, DAO/builder).
 - [`giftcard.md`](giftcard.md): the gift-card example protocol shipped with the
   generated project. Replace it with your own protocol's spec.

@@ -56,5 +56,17 @@ create token lovelace: _install
 redeem txhash: _install
     npx tsx src/cli.ts redeem {{txhash}}
 
+# Drive the whole milestone escrow story on the local Yaci devnet and print the
+# transaction hash of every case (including the on-chain refusals). Creates the
+# demo mnemonic in .env.local on first run; funds roles from the genesis key
+# because this devnet's faucet endpoint is broken. Run from WSL.
+demo: _install
+    npm run demo
+
+# One-page web UI for the same escrow (server-held devnet wallets):
+# http://localhost:8091
+ui: _install
+    npm run ui
+
 clean:
     @rm -rf node_modules dist

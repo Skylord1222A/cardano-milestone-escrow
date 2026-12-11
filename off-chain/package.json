@@ -30,6 +30,10 @@
     "typecheck": "tsc --noEmit",
     "prestart": "npm run bundle-blueprint",
     "start": "tsx src/cli.ts",
+    "predemo": "npm run bundle-blueprint",
+    "demo": "tsx src/demo.ts",
+    "preui": "npm run bundle-blueprint",
+    "ui": "tsx src/server.ts",
     "pretest": "npm run bundle-blueprint",
     "test": "vitest run --passWithNoTests"
   },

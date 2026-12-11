@@ -106,13 +106,39 @@ export function loadEnv(
   };
 }
 
+/**
+ * A Yaci indexer can leave a Plutus language's cost model out of its protocol
+ * parameters (this devnet has no PlutusV2 model); Mesh then refuses to build
+ * any Plutus transaction. The models of languages a transaction does not use
+ * never reach its script data hash, so a missing one is passed as empty and
+ * filled by the builder's defaults.
+ */
+class DevnetYaciProvider extends YaciProvider {
+  override async fetchCostModels(epoch?: number): Promise<number[][]> {
+    const parameters = await this.get(`epochs/${epoch ?? "latest"}/parameters`);
+    const raw = (parameters?.cost_models_raw ?? {}) as Record<string, unknown>;
+    const models = ["PlutusV1", "PlutusV2", "PlutusV3"].map((language) => {
+      const model = raw[language];
+      return Array.isArray(model) &&
+        model.length > 0 &&
+        model.every((value) => Number.isSafeInteger(value))
+        ? (model as number[])
+        : [];
+    });
+    if (models.every((model) => model.length === 0)) {
+      return super.fetchCostModels(epoch);
+    }
+    return models;
+  }
+}
+
 /** Construct the chain provider described by the resolved environment. */
 export function createProvider(config: ProviderConfig): ChainProvider {
   if (config.kind === "yaci") {
     // Two-arg form wires up the faucet/topup admin API when available.
     return config.adminUrl
-      ? new YaciProvider(config.url, config.adminUrl)
-      : new YaciProvider(config.url);
+      ? new DevnetYaciProvider(config.url, config.adminUrl)
+      : new DevnetYaciProvider(config.url);
   }
   // A URL (not a project id) selects Mesh's custom-endpoint mode.
   return new BlockfrostProvider(config.url);
