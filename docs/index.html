@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Milestone Escrow — Judge Evidence Dashboard</title>
+  <meta name="description" content="Read-only evidence dashboard: a vote funds escrow, never a direct payout. Live guard results, 11 governance cases, 8/8 refused cheats, and the one known test failure.">
+  <meta name="theme-color" content="#07121a">
+  <meta property="og:title" content="Milestone Escrow — Judge Evidence Dashboard">
+  <meta property="og:description" content="A vote funds escrow, never a direct payout. Hardening evidence from a Yaci devnet: guard results, 11 governance cases, 8/8 refused cheats.">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2307121a'/%3E%3Cpath d='M21 29v-7a11 11 0 0 1 22 0v7' fill='none' stroke='%2363e6be' stroke-width='4'/%3E%3Crect x='16' y='29' width='32' height='24' rx='5' fill='%2363e6be'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to evidence</a>
+
+  <svg class="svg-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-lock" viewBox="0 0 24 24">
+      <path d="M7 10V7a5 5 0 0 1 10 0v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+      <rect x="4.5" y="10" width="15" height="10.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/>
+      <circle cx="12" cy="15.2" r="1.4" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 24 24">
+      <path d="m5 12.5 4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-x" viewBox="0 0 24 24">
+      <path d="M7 7l10 10M17 7 7 17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24">
+      <path d="M4 12h15m-5-5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-external" viewBox="0 0 24 24">
+      <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+  </svg>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="#top" aria-label="Milestone Escrow evidence dashboard, back to top">
+        <span class="brand-mark"><svg aria-hidden="true"><use href="#i-lock"></use></svg></span>
+        <span class="brand-text">Milestone Escrow <span class="brand-sub">/ evidence</span></span>
+      </a>
+      <nav class="nav" aria-label="Sections">
+        <a href="#story">Story</a>
+        <a href="#guard">Guard</a>
+        <a href="#governance">11 cases</a>
+        <a href="#cheats">Escrow rules</a>
+        <a href="#audit">Audit trail</a>
+        <a href="#tests">Tests</a>
+        <a href="#reproduce">Reproduce</a>
+        <a class="nav-repo" href="https://github.com/Skylord1222A/cardano-milestone-escrow" target="_blank" rel="noopener">GitHub <svg aria-hidden="true"><use href="#i-external"></use></svg></a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="wrap">
+      <section class="hero" id="top" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="pulse"></span> Cardano milestone escrow · evidence snapshot · commit <a href="https://github.com/Skylord1222A/cardano-milestone-escrow/commit/0143483a15a5af5897fca92a4cdc0d109b9b505b" target="_blank" rel="noopener">0143483</a></p>
+          <h1 id="hero-title">A vote funds the escrow.<br><span class="grad">It never pays the builder.</span></h1>
+          <p class="lede">BonkDAO lost roughly <strong>$20M</strong> through a governance vote: seven wallets, 2.9% turnout, and a proposer who was also the beneficiary. The vote was the exploit. This design turns a passing vote into funding for an escrow — not a payout — and makes every release prove itself first.</p>
+          <div class="cta-row">
+            <a class="btn btn-primary" href="#story">Read the attack story <svg aria-hidden="true"><use href="#i-arrow"></use></svg></a>
+            <a class="btn" href="#guard">See the live guard results</a>
+          </div>
+          <p class="micro">Read-only · no wallet · no RPC · no keys · no new transactions</p>
+        </div>
+
+        <aside class="invariant-card" aria-label="The escrow invariant">
+          <div class="inv-glow" aria-hidden="true"></div>
+          <div class="inv-top"><span class="live-dot"></span> The invariant</div>
+          <p class="inv-rule">A passing vote<br><strong>funds escrow.</strong><br>It does not pay out.</p>
+          <div class="inv-path" aria-hidden="true">
+            <span>Vote</span><i>→</i><span class="on">Escrow</span><i>→</i><span>Proof</span><i>→</i><span>Guardian</span><i>→</i><span class="on">Release</span>
+          </div>
+          <ul class="inv-list">
+            <li><svg aria-hidden="true"><use href="#i-check"></use></svg> Payout addresses fixed at creation</li>
+            <li><svg aria-hidden="true"><use href="#i-check"></use></svg> Guardian co-sign above the threshold</li>
+            <li><svg aria-hidden="true"><use href="#i-check"></use></svg> Freeze switch and public audit log</li>
+          </ul>
+          <div class="inv-foot"><span>Yaci devnet</span><span>12 Dec 2026</span></div>
+        </aside>
+      </section>
+
+      <div class="kpi-strip" aria-label="Evidence at a glance">
+        <div class="kpi"><span class="kpi-value">8/8</span><span class="kpi-label">cheat attempts refused at the ledger</span></div>
+        <div class="kpi"><span class="kpi-value">11/11</span><span class="kpi-label">governance cases locked by the guard</span></div>
+        <div class="kpi"><span class="kpi-value">0</span><span class="kpi-label">direct payouts from a passing vote</span></div>
+        <div class="kpi"><span class="kpi-value">26/26</span><span class="kpi-label">Aiken tests passing</span></div>
+      </div>
+
+      <noscript>
+        <div class="noscript">JavaScript is off. The story, tests and limits on this page are static and readable; the guard cards, governance table, cheat grid and audit trail need JavaScript. The underlying snapshot is in <a href="data.js">data.js</a>.</div>
+      </noscript>
+
+      <section class="section" id="story" aria-labelledby="story-title">
+        <div class="section-head">
+          <p class="kicker">01 · The attack</p>
+          <h2 id="story-title">BonkDAO, July 2026: the vote was the exploit.</h2>
+          <p class="section-lede">No validator was broken. The governance process itself moved the money. A small, coordinated turnout put a proposal over quorum, the proposer was the beneficiary, and the treasury transfer auto-executed.</p>
+        </div>
+
+        <div class="stat-grid" aria-label="BonkDAO attack facts">
+          <div class="stat"><span class="stat-value red">~$20M</span><span class="stat-label">drained</span></div>
+          <div class="stat"><span class="stat-value">7</span><span class="stat-label">wallets supplied the votes</span></div>
+          <div class="stat"><span class="stat-value">2.9%</span><span class="stat-label">turnout, against a 2.8% quorum</span></div>
+          <div class="stat"><span class="stat-value">1</span><span class="stat-label">proposer who was also the beneficiary</span></div>
+          <div class="stat"><span class="stat-value">0</span><span class="stat-label">delays before automatic execution</span></div>
+        </div>
+
+        <div class="story-grid">
+          <div class="story-copy">
+            <p>The attack looks ordinary on the surface: a proposal, a vote, a transfer. That is the point. The loss did not come from a stolen key or a reentrancy bug. It came from a system that treated a vote as permission to <em>pay</em>.</p>
+            <p>This escrow separates the two decisions. A vote can approve funding <strong>into</strong> an escrow. The money then stays locked until there is milestone proof, the release fits the rules, and — above the large-release threshold, or for any backup payout — a guardian co-signs.</p>
+            <blockquote class="pullquote">“The vote was the exploit. So the vote must not be the payout.”</blockquote>
+          </div>
+          <aside class="rule-card">
+            <p class="card-eyebrow">The rule this design enforces</p>
+            <h3>A vote is permission to fund an escrow.</h3>
+            <ul class="rule-list">
+              <li><svg aria-hidden="true"><use href="#i-check"></use></svg><span><strong>Fund, not pay.</strong> A passing vote creates an escrow; it does not send funds to the proposer.</span></li>
+              <li><svg aria-hidden="true"><use href="#i-check"></use></svg><span><strong>Proof first.</strong> A release needs a milestone proof recorded in the audit log.</span></li>
+              <li><svg aria-hidden="true"><use href="#i-check"></use></svg><span><strong>Guardian above the line.</strong> Large releases and every backup payout need a guardian co-signature.</span></li>
+              <li><svg aria-hidden="true"><use href="#i-check"></use></svg><span><strong>Addresses are immutable.</strong> Main and backup payout addresses are fixed when the escrow is created.</span></li>
+              <li><svg aria-hidden="true"><use href="#i-check"></use></svg><span><strong>Freeze and audit.</strong> Guardians can freeze; every action is appended to a public datum.</span></li>
+            </ul>
+          </aside>
+        </div>
+
+        <div class="compare-grid" aria-label="Without and with the escrow">
+          <article class="compare-card bad">
+            <div class="compare-head"><span class="compare-tag">Without this escrow</span><span class="pill bad">auto-execute</span></div>
+            <h3>Vote → treasury transfer</h3>
+            <ol class="flow-steps">
+              <li><span class="step-n">1</span><span>Vote passes with 2.9% turnout</span></li>
+              <li><span class="step-n">2</span><span>Treasury pays the proposer immediately</span></li>
+              <li><span class="step-n">3</span><span>~$20M gone; no milestone, no release gate</span></li>
+            </ol>
+          </article>
+          <article class="compare-card good">
+            <div class="compare-head"><span class="compare-tag">With this escrow</span><span class="pill good">gated release</span></div>
+            <h3>Vote → escrow → proof → release</h3>
+            <ol class="flow-steps">
+              <li><span class="step-n">1</span><span>Vote passes; funds enter escrow, not the proposer's wallet</span></li>
+              <li><span class="step-n">2</span><span>Milestone proof is recorded; the audit log grows</span></li>
+              <li><span class="step-n">3</span><span>Release to the fixed payout address; guardian co-sign if large</span></li>
+            </ol>
+          </article>
+        </div>
+      </section>
+
+      <section class="section" id="guard" aria-labelledby="guard-title">
+        <div class="section-head">
+          <p class="kicker">02 · AI guard, live</p>
+          <h2 id="guard-title">The guard can lock. It cannot approve a large payout alone.</h2>
+          <p class="section-lede">Three live cases through Gemini <span class="mono">gemini-3.5-flash-lite</span> on 12 Dec 2026. The API key was present in the environment and was never printed, logged or committed. Hard red flags, a missing key, an HTTP or schema error, or confidence below 80% all fail closed.</p>
+        </div>
+
+        <div id="guard-cards" class="guard-grid" aria-live="polite">
+          <p class="loading">Loading the three guard results…</p>
+        </div>
+
+        <div class="callout warn">
+          <div class="callout-title">Direction of trust</div>
+          <p><strong>Lock is a safety action. Allow is only permission to enter escrow.</strong> A model “allow” is not a payout, and the guard never replaces milestone proof, the guardian threshold, or the fixed payout addresses. The validator does not enforce the AI decision; the guard is an off-chain gate before funding.</p>
+        </div>
+      </section>
+
+      <section class="section" id="governance" aria-labelledby="governance-title">
+        <div class="section-head">
+          <p class="kicker">03 · Governance cases</p>
+          <h2 id="governance-title">11 historical attacks, scored as reconstructed inputs.</h2>
+          <p class="section-lede">All 11 locked in the 12 Dec 2026 scoring pass: 4 on hard flags, 7 on the model's caution, 0 fail-closed. Risk and confidence are model outputs and can vary between runs; the decision is what the guard did in this run.</p>
+        </div>
+
+        <div class="summary-row" aria-label="Governance scoring summary">
+          <span class="summary-chip strong">11/11 locked</span>
+          <span class="summary-chip">4 hard-flag locks</span>
+          <span class="summary-chip">7 model locks</span>
+          <span class="summary-chip">0 fail-closed</span>
+          <span class="summary-chip">0 README misses</span>
+        </div>
+
+        <div class="filters" role="group" aria-label="Filter the governance cases">
+          <button class="filter is-active" type="button" data-filter="all" aria-pressed="true">All 11</button>
+          <button class="filter" type="button" data-filter="hard" aria-pressed="false">Hard-flag locks <span>4</span></button>
+          <button class="filter" type="button" data-filter="model" aria-pressed="false">Model locks <span>7</span></button>
+        </div>
+
+        <p class="scroll-hint">Swipe horizontally to see every column.</p>
+        <div class="table-wrap">
+          <table class="gov-table">
+            <caption class="sr-only">Eleven reconstructed governance attacks, their risk and confidence scores, hard flags, lock type and decision.</caption>
+            <thead>
+              <tr>
+                <th scope="col">Case</th>
+                <th scope="col">Risk</th>
+                <th scope="col">Confidence</th>
+                <th scope="col">Hard flags</th>
+                <th scope="col">Locked by</th>
+                <th scope="col">Decision</th>
+              </tr>
+            </thead>
+            <tbody id="governance-rows">
+              <tr><td colspan="6" class="loading">Loading the scoring table…</td></tr>
+            </tbody>
+            <tfoot>
+              <tr><td colspan="6">11 LOCK · 0 ALLOW · 0 fail-closed · single conservative run</td></tr>
+            </tfoot>
+          </table>
+        </div>
+        <p class="filter-count" id="filter-count" aria-live="polite"></p>
+
+        <div class="callout caveat">
+          <div class="callout-title">The caveat, exactly</div>
+          <p>Single conservative run on reconstructed inputs, not a backtest, not proof of prevention; most model locks cited vague milestone/rushed timing; Tornado locked on visible signals, not the hidden payload.</p>
+          <p class="small">The inputs were rebuilt from the README facts, not the original proposal texts. Flagging triggers a lock and a human review; it is not proven prevention. The escrow protects funds it holds; it cannot stop a DAO from giving away minting rights or control of a token it never held.</p>
+        </div>
+      </section>
+
+      <section class="section" id="cheats" aria-labelledby="cheats-title">
+        <div class="section-head">
+          <p class="kicker">04 · Escrow rules</p>
+          <h2 id="cheats-title">8/8 cheat attempts refused at the ledger.</h2>
+          <p class="section-lede">Each row was a real submission to the local Yaci devnet. The refusals come from the validator and submission path, not from a UI. Rejected attempts never landed; the hash is the submitted-attempt hash, shown as evidence, not as an on-chain transaction.</p>
+        </div>
+
+        <div id="cheat-grid" class="cheat-grid" aria-live="polite">
+          <p class="loading">Loading the eight refused attempts…</p>
+        </div>
+
+        <details class="controls">
+          <summary>Controls in the same run — the system does not refuse everything</summary>
+          <div class="controls-body">
+            <p>A valid release, a refund/close, and a vague proof are all accepted when they fit the rules. The refusal is specific to the cheat.</p>
+            <ul id="control-list" class="tx-list"></ul>
+            <p class="small">Also refused in the same run:</p>
+            <ul id="extra-list" class="tx-list"></ul>
+          </div>
+        </details>
+
+        <div class="callout">
+          <div class="callout-title">Why this is a ledger result, not an app result</div>
+          <p>The payout destination, the immutable main and backup addresses, the guardian signature, the freeze flag, the remaining balance and the double-spend are all checked on chain. A caller cannot bypass them by editing the client. The separate AI guard is advisory and off chain.</p>
+        </div>
+      </section>
+
+      <section class="section" id="backup" aria-labelledby="backup-title">
+        <div class="section-head">
+          <p class="kicker">05 · Key loss</p>
+          <h2 id="backup-title">A backup payout is not a hidden override.</h2>
+          <p class="section-lede">Every escrow records two immutable payout addresses at creation: main and backup. A backup release is the recovery path when the main key is lost. It is allowed only with a guardian co-signature — even below the large-release threshold — and the validator writes the audit entry itself.</p>
+        </div>
+
+        <div class="backup-grid">
+          <article class="backup-card bad">
+            <div class="backup-top"><span class="pill bad">REFUSED</span><span class="mono">without guardian</span></div>
+            <h3>1 ADA to the backup address</h3>
+            <p>The backup path always needs the guardian. Without that co-signature the submission fails on chain.</p>
+            <code class="hash">c53bbce5a79e608452138e9afb60b913253ad6a25cfd163132f7419cfc98b4e4</code>
+            <span class="hash-label">attempt hash · not on chain</span>
+          </article>
+          <article class="backup-card good">
+            <div class="backup-top"><span class="pill good">RELEASED + LOGGED</span><span class="mono">with guardian</span></div>
+            <h3>4 ADA to the backup wallet</h3>
+            <p>The guardian co-signed. The audit action and the reason are fixed by the validator, so this cannot be logged as an ordinary release.</p>
+            <div class="audit-reason">
+              <span class="audit-action">release_backup</span>
+              <span class="audit-amount">4 ADA</span>
+              <span class="audit-detail">backup payout — main address lost</span>
+            </div>
+            <code class="hash">c9b1d184f8afda5808077ea733c0097d654836bca45cc7ce50ae18006b8ff469</code>
+            <span class="hash-label">on chain · local devnet</span>
+          </article>
+        </div>
+
+        <p class="section-note">The backup wallet is derived from a separate mnemonic, independent of the main payout key. Losing the main key does not strand the funds: the guardian co-signs a backup payout, and the public audit log shows exactly what happened. In the devnet demo, cases C1–C5 cover both addresses, a normal release, a refused backup without the guardian, a logged backup with the guardian, and a refused release to a stranger.</p>
+      </section>
+
+      <section class="section" id="audit" aria-labelledby="audit-title">
+        <div class="section-head">
+          <p class="kicker">06 · Audit trail</p>
+          <h2 id="audit-title">Lock → proof → guardian → release, with who, how much, when and why.</h2>
+          <p class="section-lede">Real devnet transactions from the clean cases. Select a case. The audit `time` is the slot time written into the datum; a transaction can land in a later block. Refused attempts are labelled and were never mined.</p>
+        </div>
+
+        <div class="tabs" role="tablist" aria-label="Select an escrow case">
+          <button class="tab is-active" type="button" role="tab" id="tab-large" aria-selected="true" aria-controls="flow-panel" data-case="large" tabindex="0">Large clean grant</button>
+          <button class="tab" type="button" role="tab" id="tab-small" aria-selected="false" aria-controls="flow-panel" data-case="small" tabindex="-1">Small clean grant</button>
+          <button class="tab" type="button" role="tab" id="tab-backup" aria-selected="false" aria-controls="flow-panel" data-case="backup" tabindex="-1">Backup recovery</button>
+        </div>
+
+        <div id="flow-panel" class="flow-panel" role="tabpanel" aria-labelledby="tab-large" aria-live="polite">
+          <p class="loading">Loading the audit trail…</p>
+        </div>
+      </section>
+
+      <section class="section" id="tests" aria-labelledby="tests-title">
+        <div class="section-head">
+          <p class="kicker">07 · Tests</p>
+          <h2 id="tests-title">What passed, and what did not.</h2>
+          <p class="section-lede">No greenwash. The Aiken suite is clean, Vitest has one known environment failure, and the top-level test command exits 1 for that reason. Nothing is skipped or removed.</p>
+        </div>
+
+        <p class="build-line"><span class="dot mint"></span> Build: Aiken 0 errors, 0 warnings · <span class="mono">tsc</span> exit 0</p>
+
+        <div class="test-grid">
+          <article class="test-card pass">
+            <div class="test-head"><span class="test-name">Aiken</span><span class="pill good">26/26</span></div>
+            <div class="big-score">26<span>/26</span></div>
+            <ul class="test-list">
+              <li><span>Escrow validator</span><strong>19/19</strong></li>
+              <li><span>Gift-card validator</span><strong>7/7</strong></li>
+              <li><span>Errors / warnings</span><strong>0 / 0</strong></li>
+            </ul>
+          </article>
+
+          <article class="test-card partial">
+            <div class="test-head"><span class="test-name">Vitest</span><span class="pill warn">34/35</span></div>
+            <div class="big-score">34<span>/35</span></div>
+            <div class="progress" aria-hidden="true"><span style="width:97.14%"></span></div>
+            <ul class="test-list">
+              <li><span>Guard</span><strong>15/15</strong></li>
+              <li><span>Escrow</span><strong>10/10</strong></li>
+              <li><span>Contract</span><strong>3/3</strong></li>
+              <li><span>Settings</span><strong>6/6</strong></li>
+              <li><span>Contract integration</span><strong class="red-text">0/1</strong></li>
+            </ul>
+          </article>
+
+          <article class="test-card fail">
+            <div class="test-head"><span class="test-name">Known failure</span><span class="pill bad">1 test</span></div>
+            <h3>Gift-card faucet top-up</h3>
+            <p><code>contract.integration.test.ts</code> fails on this Yaci build because the faucet top-up returns HTTP 500 <code>Topup failed</code>.</p>
+            <pre class="error-code">HTTP 500
+{"status":false,"message":"Topup failed"}</pre>
+            <p class="small">This is an environment failure, not an assertion failure. The top-level <code>just test</code> exits 1; the devnet smoke-test recipe is not reached. The failure is disclosed here and in the README.</p>
+          </article>
+        </div>
+
+        <div class="limits" role="note" aria-label="Honest limits">
+          <h3>Honest limits</h3>
+          <ul>
+            <li><strong>Yaci devnet, not mainnet.</strong> This is a local throwaway chain with demo wallets and demo funds.</li>
+            <li><strong>The AI guard is off-chain and advisory.</strong> The validator does not enforce the guard decision, milestone ordering, or the human review.</li>
+            <li><strong>The guard can lock, never approve a large payout alone.</strong> An allow only means a proposal may enter escrow.</li>
+            <li><strong>Scoring is a single conservative run on reconstructed inputs.</strong> It is not a backtest of the original proposals and not proof of prevention.</li>
+            <li><strong>Escrow protects funds it holds.</strong> It cannot stop a DAO from giving away minting rights or control of a token it never held.</li>
+            <li><strong>This page is a static snapshot.</strong> It makes no wallet connection, no RPC call and no external request on load.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="section" id="reproduce" aria-labelledby="reproduce-title">
+        <div class="section-head">
+          <p class="kicker">08 · Reproduce</p>
+          <h2 id="reproduce-title">Every number has a command.</h2>
+          <p class="section-lede">The dashboard is a snapshot of the hardening run at commit <span class="mono">0143483</span>. The harnesses and the full test/report evidence are in the repository.</p>
+        </div>
+
+        <div class="code-grid">
+          <div class="code-card"><span class="code-label">Build and test</span><pre><code>just build
+just test</code></pre></div>
+          <div class="code-card"><span class="code-label">Live guard demo</span><pre><code>just -f off-chain/Justfile guard-demo</code></pre></div>
+          <div class="code-card"><span class="code-label">Eight cheat attempts</span><pre><code>just -f off-chain/Justfile hard-test</code></pre></div>
+          <div class="code-card"><span class="code-label">Eleven governance cases</span><pre><code>just -f off-chain/Justfile governance-score</code></pre></div>
+        </div>
+
+        <p class="section-note">The guard demo and governance score need <span class="mono">GEMINI_API_KEY</span> in the environment; without it, the guard locks fail-closed and the script says so. The devnet demo needs the local Yaci devnet running. The key is never printed by the scripts.</p>
+        <div class="link-row">
+          <a class="text-link" href="https://github.com/Skylord1222A/cardano-milestone-escrow/blob/master/off-chain/scripts/devex-attack.ts" target="_blank" rel="noopener">Cheat harness <svg aria-hidden="true"><use href="#i-external"></use></svg></a>
+          <a class="text-link" href="https://github.com/Skylord1222A/cardano-milestone-escrow/blob/master/off-chain/scripts/governance-score.ts" target="_blank" rel="noopener">Governance scoring <svg aria-hidden="true"><use href="#i-external"></use></svg></a>
+          <a class="text-link" href="https://github.com/Skylord1222A/cardano-milestone-escrow/blob/master/README.md" target="_blank" rel="noopener">README <svg aria-hidden="true"><use href="#i-external"></use></svg></a>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div class="footer-brand">
+        <span class="brand-mark"><svg aria-hidden="true"><use href="#i-lock"></use></svg></span>
+        <div>
+          <strong>Milestone escrow</strong>
+          <p>Evidence, not a pitch. A static record of what the build did, including the one test that still fails.</p>
+        </div>
+      </div>
+      <div class="footer-links" aria-label="Repository links">
+        <a href="https://github.com/Skylord1222A/cardano-milestone-escrow" target="_blank" rel="noopener">Repository</a>
+        <a href="https://github.com/Skylord1222A/cardano-milestone-escrow/blob/master/README.md" target="_blank" rel="noopener">README</a>
+        <a href="https://github.com/Skylord1222A/cardano-milestone-escrow/blob/master/spec/escrow.md" target="_blank" rel="noopener">Spec</a>
+        <a href="https://github.com/Skylord1222A/cardano-milestone-escrow/blob/master/off-chain/scripts/devex-attack.ts" target="_blank" rel="noopener">Hard-test harness</a>
+        <a href="https://github.com/Skylord1222A/cardano-milestone-escrow/blob/master/off-chain/scripts/governance-score.ts" target="_blank" rel="noopener">Scoring harness</a>
+      </div>
+    </div>
+    <div class="wrap footer-fine">
+      <p>Static snapshot at commit <span class="mono">0143483</span> · 12 Dec 2026 · Yaci DevKit local devnet · no wallet, no RPC, no secrets.</p>
+      <p>Successful tx hashes were re-checked read-only against the local Yaci indexer (HTTP 200). Rejected attempts never landed; they are labelled as attempt hashes.</p>
+    </div>
+  </footer>
+
+  <script src="data.js" defer></script>
+  <script src="app.js" defer></script>
+</body>
+</html>
