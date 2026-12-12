@@ -138,8 +138,11 @@ A 12 Dec 2026 scoring pass fed reconstructed versions of all 11 cases through
 the live guard (Gemini `gemini-3.5-flash-lite`): **all 11 locked** — 4 on hard
 flags and 7 on the model's caution — with no fail-closed cases. That is a single
 conservative run on inputs built from the table below, **not a backtest of the
-original proposals**. The earlier "likely 7–8" estimate was too low for this
-run; "at least half" still holds. Tornado Cash also locked (risk 95, confidence
+original proposals**. Most of the model-only locks cited a vague milestone or
+rushed timing rather than the specific exploit mechanism, so the result shows
+the guard would stop these proposals, **not** that it recognized each attack.
+The earlier "likely 7–8" estimate was too low for this run; "at least half"
+still holds. Tornado Cash also locked (risk 95, confidence
 95%), but on the visible proposal's risks — the name, a large asset movement and
 an executor update — **not because the hidden payload was detected**. The hidden
 code remains the hardest case for a text/effect scorer, so decoded-effects
