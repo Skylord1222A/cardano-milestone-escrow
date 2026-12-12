@@ -47,24 +47,40 @@ export type Devnet = {
   env: GiftCardEnv;
   provider: ChainProvider;
   network: NetworkInput;
+  /**
+   * A second, independent mnemonic for the backup payout wallet. It lives in
+   * the gitignored .env.local next to MNEMONIC, so losing the demo mnemonic
+   * (the "main" key) does not also lose the recovery address.
+   */
+  backupMnemonic: string[];
 };
 
-export function ensureDevnetMnemonic(): void {
+function ensureLocalMnemonic(name: string): void {
   const path = ".env.local";
-  if (existsSync(path) && /^MNEMONIC=/m.test(readFileSync(path, "utf-8"))) {
+  if (existsSync(path) && new RegExp(`^${name}=`, "m").test(readFileSync(path, "utf-8"))) {
     return;
   }
   const prior = existsSync(path) ? readFileSync(path, "utf-8") : "";
   const sep = prior.length > 0 && !prior.endsWith("\n") ? "\n" : "";
-  writeFileSync(path, `${sep}MNEMONIC=${(MeshWallet.brew() as string[]).join(" ")}\n`, {
+  writeFileSync(path, `${sep}${name}=${(MeshWallet.brew() as string[]).join(" ")}\n`, {
     flag: "a",
   });
-  console.log("Generated a demo mnemonic in off-chain/.env.local (gitignored).");
+  console.log(`Generated ${name} in off-chain/.env.local (gitignored).`);
+}
+
+export function ensureDevnetMnemonic(): void {
+  ensureLocalMnemonic("MNEMONIC");
+}
+
+/** Generate the backup wallet's own phrase, separate from MNEMONIC. */
+export function ensureBackupMnemonic(): void {
+  ensureLocalMnemonic("BACKUP_MNEMONIC");
 }
 
 /** Connect to the Yaci devnet named by ../.env (INDEXER_URL). */
 export async function connectDevnet(): Promise<Devnet> {
   ensureDevnetMnemonic();
+  ensureBackupMnemonic();
   const result = loadEnv();
   if (!result.ok) {
     throw new Error(`Missing configuration: ${result.missing.join(", ")}`);
@@ -75,21 +91,31 @@ export async function connectDevnet(): Promise<Devnet> {
       "This needs the local Yaci devnet: set INDEXER_URL in ../.env",
     );
   }
+  const backupRaw = (process.env.BACKUP_MNEMONIC ?? "").trim();
+  if (backupRaw.length === 0) {
+    throw new Error("BACKUP_MNEMONIC is missing from off-chain/.env.local");
+  }
   const provider = createProvider(env.provider);
   const network = await resolveNetwork(env, provider);
-  return { env, provider, network };
+  return {
+    env,
+    provider,
+    network,
+    backupMnemonic: backupRaw.split(/\s+/),
+  };
 }
 
 export async function devnetRole(
   devnet: Devnet,
   name: string,
   accountIndex: number,
+  mnemonic: string[] = devnet.env.mnemonic,
 ): Promise<Role> {
   const wallet = new MeshWallet({
     networkId: devnet.env.networkId,
     fetcher: devnet.provider,
     submitter: devnet.provider,
-    key: { type: "mnemonic", words: devnet.env.mnemonic },
+    key: { type: "mnemonic", words: mnemonic },
     accountIndex,
   });
   await wallet.init();

@@ -7,9 +7,10 @@
  * Port 8090 is left alone: it is where Yaci's cardano-submit-api listens.
  *
  * The server holds the devnet's demo wallets (derived from the same mnemonic
- * as `npm run demo`: treasurer/builder/guardian/operator), so the page needs
- * no browser wallet. Every action builds, signs and submits a real
- * transaction; the guardian co-signs releases above the threshold
+ * as `npm run demo`: treasurer/builder/guardian/operator) plus a backup payout
+ * wallet derived from its own separate mnemonic, so the page needs no browser
+ * wallet. Every action builds, signs and submits a real transaction; the
+ * guardian co-signs releases above the threshold and every backup payout
  * automatically. Devnet-only: these keys are the public demo mnemonic.
  */
 import { readFileSync, existsSync } from "node:fs";
@@ -52,6 +53,7 @@ type App = {
   treasury: Role;
   builder: Role;
   guardian: Role;
+  backup: Role;
   operator: Role;
   activeRef?: string;
 };
@@ -114,6 +116,7 @@ function serializeDatum(d: EscrowDatum) {
     clientAddress: d.clientAddress,
     builder: d.builder,
     payoutAddress: d.payoutAddress,
+    backupPayoutAddress: d.backupPayoutAddress,
     guardians: d.guardians,
     milestone: text(d.milestone),
     locked: Number(d.locked),
@@ -133,7 +136,7 @@ function serializeDatum(d: EscrowDatum) {
 
 async function snapshot() {
   const state = await activeState();
-  const roles = [app.treasury, app.builder, app.guardian, app.operator];
+  const roles = [app.treasury, app.builder, app.guardian, app.backup, app.operator];
   const wallets = [];
   for (const r of roles) {
     const utxos = await app.provider.fetchAddressUTxOs(r.address);
@@ -143,6 +146,7 @@ async function snapshot() {
   return {
     ok: true,
     scriptAddress: app.scriptAddress,
+    backupAddress: app.backup.address,
     wallets,
     escrow: state === undefined
       ? null
@@ -178,10 +182,15 @@ const handlers: Record<string, Handler> = {
   "/api/create": async (body) => {
     const milestone = str(body, "milestone");
     const locked = lovelaceField(body, "locked");
+    const backup =
+      typeof body.backupAddress === "string" && body.backupAddress.trim().length > 0
+        ? body.backupAddress.trim()
+        : app.backup.address;
     const txHash = await app.escrow.createEscrow({
       clientWallet: app.treasury.wallet,
       builderPkh: app.builder.pkh,
       payoutAddress: app.builder.address,
+      backupPayoutAddress: backup,
       guardians: [app.guardian.pkh],
       milestone,
       locked,
@@ -203,15 +212,21 @@ const handlers: Record<string, Handler> = {
     if (state === undefined) throw new Error("no escrow yet — create one first");
     const amount = lovelaceField(body, "amount");
     const proof = typeof body.proof === "string" ? body.proof.trim() : "";
+    const payout = body.payout === "backup" ? "backup" : "main";
     const large = amount > state.datum.threshold;
+    const needsGuardian = large || payout === "backup";
     const { txHash, rejected } = await app.escrow.approveRelease({
       amount,
       proof: proof.length > 0 ? proof : "approved via web UI",
       client: app.treasury.wallet,
-      guardian: large ? app.guardian.wallet : undefined,
+      guardian: needsGuardian ? app.guardian.wallet : undefined,
+      payout,
       state,
     });
-    const extra = large ? { guardianCoSigned: true } : {};
+    const extra = {
+      ...(needsGuardian ? { guardianCoSigned: true } : {}),
+      ...(payout === "backup" ? { backupRelease: true } : {}),
+    };
     if (rejected !== undefined) {
       throw new Error(`the ledger refused the release: ${rejected}`);
     }
@@ -306,6 +321,12 @@ async function main(): Promise<void> {
   const builder = await devnetRole(devnet, "builder (grantee)", 1);
   const guardian = await devnetRole(devnet, "guardian", 2);
   const operator = await devnetRole(devnet, "operator (fee payer)", 4);
+  const backup = await devnetRole(
+    devnet,
+    "builder backup wallet (separate phrase)",
+    0,
+    devnet.backupMnemonic,
+  );
 
   const funding = await fundDevnetRoles(devnet, [
     treasury,
@@ -331,6 +352,7 @@ async function main(): Promise<void> {
     treasury,
     builder,
     guardian,
+    backup,
     operator,
   };
 
@@ -373,6 +395,7 @@ async function main(): Promise<void> {
     console.log(`Treasury: ${treasury.address}`);
     console.log(`Builder:  ${builder.address}`);
     console.log(`Guardian: ${guardian.address}`);
+    console.log(`Backup:   ${backup.address}`);
   });
 }
 

@@ -48,6 +48,14 @@ just build-off-chain
 just test-off-chain
 ```
 
+## Backup payout (key-loss recovery)
+
+Every escrow records **two payout addresses at creation, both immutable**: a main payout and a backup payout. Ordinary releases pay the main address, as before. A release to the backup address is the recovery path when the main wallet/key is lost — it is allowed only with a guardian co-signature, even for an amount below the large-release threshold. Without that co-signature a backup release fails on chain; a release to any third address (neither main nor backup) still fails too.
+
+A backup payout cannot be hidden: the validator builds the continuation itself, so it forces the audit entry to action `release_backup`, actor = the signing guardian, and the fixed reason **"backup payout — main address lost"**. Every backup payout is therefore visible in the public audit log in the datum.
+
+The backup address must be a **separate wallet with its own phrase**. If it reused the main key, losing that key would lose both addresses. In the devnet demo the backup wallet is derived from its own `BACKUP_MNEMONIC` in the gitignored `off-chain/.env.local`, independent of the `MNEMONIC` behind the main payout wallet. **Losing the main key does not mean the funds are stuck**: the guardian co-signs a backup payout, which is logged publicly. Demo cases C1–C5 cover the lock with both addresses, a release to main, a backup release refused without the guardian, a backup release with the guardian (released and logged), and a release to a stranger (refused).
+
 ## contracts-library (beta)
 
 The gift card is gated by a **Settings** instance from IOG's [contracts-library](https://github.com/input-output-hk/contracts-library): while its `pause_protocol` flag is `true`, no gift card can be redeemed. The Settings validator ships precompiled in `@contracts-library/meshjs`, so it isn't in `blueprint/plutus.json`. Drive it from the off-chain component, launching Settings before creating any gift card:

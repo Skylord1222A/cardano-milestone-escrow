@@ -3,7 +3,7 @@
 A single escrow core, used for two flows: an individual client/freelancer
 escrow and a DAO treasury/builder grant. Both are the same on-chain object — a
 client locks funds for one milestone; a builder proves the milestone; only the
-address recorded at creation can ever receive the money.
+two addresses recorded at creation can ever receive the money.
 
 On chain: [`on-chain/validators/escrow.ak`](../on-chain/validators/escrow.ak).
 Off chain: [`off-chain/src/escrow.ts`](../off-chain/src/escrow.ts) (MeshJS
@@ -16,10 +16,14 @@ page UI).
 - **Client** (DAO treasurer or individual client): locks the funds, approves or
   rejects the proof, signs releases and refunds.
 - **Builder** (freelancer or grantee): submits the milestone proof.
-- **Guardian**: co-signs releases above the large-release threshold, and can
-  freeze/unfreeze the escrow.
-- **Payout address**: the builder's address, recorded at creation. It is the
-  only address a release can pay.
+- **Guardian**: co-signs releases above the large-release threshold and every
+  backup release, and can freeze/unfreeze the escrow.
+- **Payout addresses**: two, both recorded at creation and immutable. The
+  **main** address receives ordinary releases. The **backup** address is the
+  key-loss recovery path: a release there always needs the guardian and is
+  recorded with a fixed public reason. They must be different wallets; the
+  backup should use its own seed phrase so losing the main key does not lose
+  the recovery address.
 
 ## Assets
 
@@ -38,7 +42,8 @@ the spent input). One address hosts many escrows; the datum is per escrow.
 | `client` | VerificationKeyHash | who approves and refunds |
 | `client_address` | Address | refund destination |
 | `builder` | VerificationKeyHash | who submits proofs |
-| `payout_address` | Address | the only release destination |
+| `payout_address` | Address | main release destination |
+| `backup_payout_address` | Address | recovery destination; must differ from the main one |
 | `guardians` | List<VerificationKeyHash> | who can freeze / co-sign |
 | `milestone` | ByteArray | milestone text |
 | `locked` | Int | total lovelace locked |
@@ -49,18 +54,23 @@ the spent input). One address hosts many escrows; the datum is per escrow.
 
 `AuditEntry { action, actor, amount, time, detail }`:
 
-- `action`: `proof` | `release` | `refund` | `freeze` | `unfreeze`;
-- `actor`: the key hash that authorised the action;
+- `action`: `proof` | `release` | `release_backup` | `refund` | `freeze` | `unfreeze`;
+- `actor`: the key hash that authorised the action (for `release_backup`, the
+  guardian who co-signed);
 - `amount`: lovelace moved (0 for non-money actions);
 - `time`: the transaction's validity lower bound, POSIX ms;
-- `detail`: proof link/text or the freeze/unfreeze/rejection reason (UTF-8).
+- `detail`: proof link/text, the freeze/unfreeze/rejection reason, or the fixed
+  backup-payout reason (UTF-8).
 
 ### Redeemer (`EscrowAction`)
 
 - `SubmitProof { proof }` (0) — builder signs; proof appended to the audit log.
 - `ApproveRelease { amount, proof }` (1) — client signs; pays `amount` to
-  `payout_address`, returns the rest to the script. Above
-  `large_release_threshold` a guardian must also sign.
+  exactly one of `payout_address` or `backup_payout_address`, returns the rest
+  to the script. Above `large_release_threshold` a guardian must also sign. A
+  payment to `backup_payout_address` always needs the guardian, at any amount;
+  the validator forces its audit entry to `release_backup` with the signing
+  guardian as `actor` and the fixed detail `backup payout — main address lost`.
 - `RejectAndRefund { reason }` (2) — client signs; the remaining lovelace goes
   to `client_address` and the escrow closes (no continuation output).
 - `Freeze { reason }` (3) / `Unfreeze { reason }` (4) — a guardian signs; while
@@ -73,8 +83,9 @@ the action. The off-chain encoder must keep that split.
 ## Rules enforced on every spend
 
 - `locked > 0`, `large_release_threshold * 2 == locked`,
-  `0 <= released <= locked` — re-checked so a tampered continuation datum
-  cannot lower the threshold.
+  `0 <= released <= locked`, and `payout_address != backup_payout_address` —
+  re-checked so a tampered continuation datum cannot lower the threshold or
+  collapse the two payout destinations.
 - The continuation sits at the same script address with the expected datum
   (every field equal except `released`, `frozen` and `audit`) and holds exactly
   the expected lovelace — no value can be diverted.
@@ -82,8 +93,13 @@ the action. The off-chain encoder must keep that split.
   - client signature required;
   - `0 < amount <= locked - released`;
   - not frozen;
-  - `amount <= large_release_threshold`, or a guardian signature;
-  - exactly one output pays `payout_address`, with exactly `amount`;
+  - exactly one output pays exactly one of the two recorded payout addresses,
+    neither more nor fewer, with exactly `amount`; any third address matches
+    neither and fails;
+  - a main-address release above `large_release_threshold` needs a guardian
+    signature; a backup-address release always needs one;
+  - a backup release's audit entry is forced to `release_backup`, `actor` = the
+    signing guardian, `detail` = `backup payout — main address lost`;
   - the continuation holds `input lovelace - amount`.
 - `RejectAndRefund`: client signature, not frozen, remaining > 0, one output
   pays `client_address` with exactly the input lovelace, and **no** output at
@@ -94,14 +110,19 @@ the action. The off-chain encoder must keep that split.
 
 ## Invariants
 
-1. **Payout immutability**: no path rewrites `payout_address`, and every
-   release pays it. A release to any other address fails on chain.
-2. **No over-release**: `released + amount <= locked`.
-3. **Threshold integrity**: the threshold is always half the locked amount;
+1. **Payout immutability**: no path rewrites `payout_address` or
+   `backup_payout_address`, and every release pays exactly one of them. A
+   release to a third address fails on chain.
+2. **Backup recovery is guarded and public**: the backup path exists so a lost
+   main key does not strand the funds, but it cannot be used quietly — it
+   always needs a guardian co-signature and always writes the fixed
+   `release_backup` audit line with the signing guardian and the reason.
+3. **No over-release**: `released + amount <= locked`.
+4. **Threshold integrity**: the threshold is always half the locked amount;
    lowering it requires rewriting the datum, which the continuation equality
    rejects.
-4. **Freeze is a full stop**: while frozen, neither release nor refund can pass.
-5. **Append-only audit**: entries are only prepended; the actor, amount, time
+5. **Freeze is a full stop**: while frozen, neither release nor refund can pass.
+6. **Append-only audit**: entries are only prepended; the actor, amount, time
    and reason of every open-escrow action are recorded. The closing refund
    transaction is itself the final record (the datum disappears with it).
 
@@ -114,9 +135,19 @@ the action. The off-chain encoder must keep that split.
   validity lower bound to a slot just in the past, and writes
   `timeAt(network, slotAt(from, "up"))` into the datum, which is exactly the
   POSIX ms the validator reads.
-- The datum codec serialises `Address` fields as Plutus `Address` data, in the
-  stdlib v4 shape (`Option<StakeCredential>` where `StakeCredential =
+- The datum codec serialises both `Address` fields as Plutus `Address` data, in
+  the stdlib v4 shape (`Option<StakeCredential>` where `StakeCredential =
   Referenced<Credential>`), and decodes them back to bech32 with the network id.
+- `createEscrow` requires a `backupPayoutAddress` and refuses one whose payment
+  key matches the main address, so a base/enterprise variant of the same key
+  cannot masquerade as a separate recovery wallet.
+- `approveRelease` pays the main address by default; `payout: "backup"` pays
+  the backup address, always co-signs with the guardian and writes the fixed
+  `release_backup` entry. Attempt mode can build the under-signed backup
+  transaction to show the ledger's refusal.
+- The devnet demo's backup wallet is derived from its own mnemonic
+  (`BACKUP_MNEMONIC`, generated into the gitignored `.env.local`), separate
+  from the `MNEMONIC` that backs the main payout wallet.
 - Negative demo cases pin execution units on the redeemer, which skips Mesh's
   local evaluation: the transaction is built and submitted, and the node's
   refusal (with a real transaction hash) is the evidence the rule holds.
@@ -125,6 +156,9 @@ the action. The off-chain encoder must keep that split.
 
 - No AI judge and no voting: the client/treasurer decides, and the guardian is
   a human second key.
+- The chain can enforce that the two payout addresses differ, not that the
+  backup is a different seed phrase. Using an independent phrase is an
+  operational rule; the demo follows it (`BACKUP_MNEMONIC`).
 - A release never closes the escrow by itself: a 0-lovelace continuation is
   below min-UTxO, so the last tranche is settled by a full release plus a
   refund, or left as dust. Closing happens via refund.

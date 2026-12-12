@@ -34,9 +34,10 @@ import {
 // MeshJS bindings for the Milestone Escrow core (on-chain/validators/escrow.ak).
 // One escrow, two flows: an individual client/freelancer escrow and a DAO
 // treasury/builder grant are the same object — funds locked for a milestone,
-// released only to the payout address fixed at creation, with releases above
-// half the locked amount co-signed by a guardian and freeze/unfreeze logged in
-// the datum's audit list.
+// released only to the two payout addresses fixed at creation, with releases
+// above half the locked amount co-signed by a guardian, backup-address payouts
+// always co-signed by a guardian and logged with a fixed reason, and
+// freeze/unfreeze recorded in the datum's audit list.
 //
 // A creation is a plain payment to the script with an inline `EscrowDatum`.
 // Every spend passes the full datum (Option) plus the action as the redeemer,
@@ -68,9 +69,15 @@ export type EscrowDatum = {
   clientAddress: string;
   /** Builder (grantee) key hash, hex; the only key that can submit proofs. */
   builder: string;
-  /** The address every release pays, bech32 bytes as hex; fixed at creation. */
+  /** The address every ordinary release pays, bech32 bytes as hex; fixed at creation. */
   payoutAddress: string;
-  /** Guardian key hashes (hex): co-sign large releases, freeze/unfreeze. */
+  /**
+   * The recovery address, bech32 bytes as hex; fixed at creation and always a
+   * different wallet from `payoutAddress`. A release here is only valid with a
+   * guardian co-signature.
+   */
+  backupPayoutAddress: string;
+  /** Guardian key hashes (hex): co-sign large or backup releases, freeze/unfreeze. */
   guardians: string[];
   /** Milestone text, hex-encoded UTF-8. */
   milestone: string;
@@ -145,13 +152,14 @@ function addressData(bech32: string): Data {
   return mConStr0([payment, stake]);
 }
 
-/** The 11 `EscrowDatum` fields, in the record's order (Constr 0). */
+/** The 12 `EscrowDatum` fields, in the record's order (Constr 0). */
 function datumFields(d: EscrowDatum): Data[] {
   return [
     d.client,
     addressData(d.clientAddress),
     d.builder,
     addressData(d.payoutAddress),
+    addressData(d.backupPayoutAddress),
     d.guardians,
     d.milestone,
     d.locked,
@@ -212,22 +220,34 @@ const actionName = (a: EscrowAction): string =>
         ? "refund"
         : a.kind;
 
+/**
+ * The fixed audit detail every backup payout carries. The validator builds the
+ * continuation datum itself, so this exact text (UTF-8, including the em dash)
+ * is part of what it accepts.
+ */
+export const BACKUP_RELEASE_REASON = "backup payout — main address lost";
+
 /** The continuation datum after an action appends its audit entry. */
 export function nextDatum(
   d: EscrowDatum,
   action: EscrowAction,
   actor: string,
   time: bigint,
+  options?: { backupRelease?: boolean },
 ): EscrowDatum {
+  const backupRelease =
+    options?.backupRelease === true && action.kind === "approve-release";
   const entry: AuditEntry = {
-    action: stringToHex(actionName(action)),
+    action: stringToHex(backupRelease ? "release_backup" : actionName(action)),
     actor,
     amount: action.kind === "approve-release" ? action.amount : 0n,
     time,
     detail: stringToHex(
-      action.kind === "submit-proof" || action.kind === "approve-release"
-        ? action.proof
-        : action.reason,
+      backupRelease
+        ? BACKUP_RELEASE_REASON
+        : action.kind === "submit-proof" || action.kind === "approve-release"
+          ? action.proof
+          : action.reason,
     ),
   };
   return {
@@ -270,13 +290,14 @@ export function parseEscrowDatum(
     clientAddress: addressFromData(f[1]!, networkId),
     builder: asBytes(f[2]!),
     payoutAddress: addressFromData(f[3]!, networkId),
-    guardians: asList(f[4]!).map(asBytes),
-    milestone: asBytes(f[5]!),
-    locked: asInt(f[6]!),
-    threshold: asInt(f[7]!),
-    released: asInt(f[8]!),
-    frozen: asBool(f[9]!),
-    audit: asList(f[10]!).map((entry) => {
+    backupPayoutAddress: addressFromData(f[4]!, networkId),
+    guardians: asList(f[5]!).map(asBytes),
+    milestone: asBytes(f[6]!),
+    locked: asInt(f[7]!),
+    threshold: asInt(f[8]!),
+    released: asInt(f[9]!),
+    frozen: asBool(f[10]!),
+    audit: asList(f[11]!).map((entry) => {
       const e = asConstr(entry).fields;
       return {
         action: asBytes(e[0]!),
@@ -431,8 +452,10 @@ export class EscrowContract {
 
   /**
    * Lock funds for a milestone. The client (DAO treasurer or individual
-   * client) pays `locked`; the payout address, guardians, milestone and the
-   * half-of-locked threshold are fixed in the datum for good.
+   * client) pays `locked`; the main and backup payout addresses, guardians,
+   * milestone and the half-of-locked threshold are fixed in the datum for
+   * good. The two payout addresses must be distinct wallets: the backup is the
+   * key-loss recovery path, not a second copy of the main key.
    */
   async createEscrow(params: {
     clientWallet: TxWallet;
@@ -440,14 +463,17 @@ export class EscrowContract {
     clientAddress?: string;
     /** Builder key hash, hex (a Mesh wallet's payment key hash). */
     builderPkh: string;
-    /** The only address any release can ever pay. */
+    /** The address ordinary releases pay. */
     payoutAddress: string;
+    /** The recovery address; a separate wallet/key from `payoutAddress`. */
+    backupPayoutAddress: string;
     /** Guardian key hashes, hex. Signing guardians must be among them. */
     guardians: string[];
     milestone: string;
     locked: bigint;
   }): Promise<string> {
     if (params.locked <= 0n) throw new Error("locked must be positive");
+    assertSeparatePayouts(params.payoutAddress, params.backupPayoutAddress);
     const clientAddress =
       params.clientAddress ?? (await params.clientWallet.getChangeAddress());
     const guardians = params.guardians.map((g) => g.toLowerCase());
@@ -457,6 +483,7 @@ export class EscrowContract {
       clientAddress,
       builder: params.builderPkh.toLowerCase(),
       payoutAddress: params.payoutAddress,
+      backupPayoutAddress: params.backupPayoutAddress,
       guardians,
       milestone: stringToHex(params.milestone),
       locked: params.locked,
@@ -576,8 +603,10 @@ export class EscrowContract {
   }
 
   /**
-   * The client approves a milestone and releases `amount` lovelace to the
-   * payout address. Above the threshold a guardian must co-sign.
+   * The client approves a milestone and releases `amount` lovelace. By default
+   * it pays the main payout address; `payout: "backup"` pays the recovery
+   * address and needs the guardian at any amount. Above the threshold a
+   * guardian must co-sign in either mode.
    *
    * A normal call pre-checks the datum and lets Mesh evaluate the script, so
    * mistakes are caught before submission. `attempt: true` skips those checks,
@@ -590,7 +619,9 @@ export class EscrowContract {
     client: TxWallet;
     guardian?: TxWallet;
     state?: EscrowState;
-    /** Pay somewhere other than the recorded payout address (must be refused). */
+    /** Pay the backup recovery address instead of the main one. */
+    payout?: "main" | "backup";
+    /** Pay somewhere else entirely (must be refused). */
     payTo?: string;
     attempt?: boolean;
   }): Promise<{ txHash: string; rejected?: string }> {
@@ -600,21 +631,24 @@ export class EscrowContract {
     if (params.amount <= 0n || params.amount > remaining) {
       throw new Error(`amount must be within 1..${remaining}`);
     }
+    const backup = params.payout === "backup";
     const large = params.amount > d.threshold;
-    let guardian: TxWallet | undefined;
-    if (large && params.guardian !== undefined) {
-      const pkh = await walletPkh(params.guardian);
-      if (!d.guardians.includes(pkh)) {
-        throw new Error(`key ${pkh} is not a guardian of this escrow`);
+    let guardianPkh: string | undefined;
+    if (params.guardian !== undefined && (large || backup)) {
+      guardianPkh = await walletPkh(params.guardian);
+      if (!d.guardians.includes(guardianPkh)) {
+        throw new Error(`key ${guardianPkh} is not a guardian of this escrow`);
       }
-      guardian = params.guardian;
     }
     if (!params.attempt) {
       if (d.frozen) throw new Error("the escrow is frozen; release is blocked");
       if (params.payTo !== undefined) {
-        throw new Error("releases must pay the recorded payout address");
+        throw new Error("releases must pay the recorded payout addresses");
       }
-      if (large && guardian === undefined) {
+      if (backup && guardianPkh === undefined) {
+        throw new Error("a backup payout always needs a guardian co-signature");
+      }
+      if (large && guardianPkh === undefined) {
         throw new Error(
           `releases above ${d.threshold} lovelace need a guardian co-signature`,
         );
@@ -626,21 +660,29 @@ export class EscrowContract {
       amount: params.amount,
       proof: params.proof,
     };
+    const destination =
+      params.payTo ?? (backup ? d.backupPayoutAddress : d.payoutAddress);
     // In attempt mode there may be no guardian at all: the transaction is
     // built anyway and the ledger must refuse it for the missing co-signature.
+    // The datum names a recorded guardian so the only violated rule is the
+    // signature, not the audit shape.
+    const backupActor = guardianPkh ?? d.guardians[0] ?? d.client;
     let required = [d.client];
     let signers = [params.client];
-    if (large && guardian !== undefined) {
-      required = [d.client, await walletPkh(guardian)];
-      signers = [params.client, guardian];
+    if (guardianPkh !== undefined && params.guardian !== undefined) {
+      required = [d.client, guardianPkh];
+      signers = [params.client, params.guardian];
     }
     const { built, rejected } = await this.spendEscrow({
       state,
       action,
-      makeContinuation: (time) => nextDatum(d, action, d.client, time),
+      makeContinuation: (time) =>
+        nextDatum(d, action, backup ? backupActor : d.client, time, {
+          backupRelease: backup,
+        }),
       outputs: [
         output({
-          address: params.payTo ?? d.payoutAddress,
+          address: destination,
           value: { lovelace: params.amount },
           label: "payout",
         }),
@@ -736,6 +778,26 @@ export class EscrowContract {
 /** A wallet's payment key hash, lowercase hex. */
 export async function walletPkh(wallet: TxWallet): Promise<string> {
   return resolvePaymentKeyHash(await wallet.getChangeAddress()).toLowerCase();
+}
+
+/**
+ * The backup must be a different wallet from the main payout — the recovery
+ * path is worthless if losing one key loses both addresses. The chain can only
+ * compare `Address` values, so this also rejects a base/enterprise variant of
+ * the same payment key.
+ */
+function assertSeparatePayouts(main: string, backup: string): void {
+  const paymentHash = (address: string): string => {
+    const d = deserializeAddress(address);
+    return d.pubKeyHash || d.scriptHash;
+  };
+  const mainHash = paymentHash(main);
+  const backupHash = paymentHash(backup);
+  if (main === backup || (mainHash.length > 0 && mainHash === backupHash)) {
+    throw new Error(
+      "the backup payout must be a separate wallet/key from the main payout",
+    );
+  }
 }
 
 function errorText(err: unknown): string {

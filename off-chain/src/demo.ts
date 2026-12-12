@@ -1,7 +1,10 @@
 /**
  * Live demo on the local Yaci devnet: a small builder receives a DAO grant,
  * locks it per milestone, proves milestone 1, gets paid, and a second,
- * deliberately vague milestone is rejected and refunded.
+ * deliberately vague milestone is rejected and refunded. A third escrow shows
+ * the key-loss recovery path: the grant has a main and a backup payout
+ * address, and only the backup path (guardian co-signed, publicly logged) can
+ * pay the recovery wallet, which is derived from its own separate mnemonic.
  *
  * Every case prints its transaction hash. The refusal cases are real
  * transactions signed for a script they violate (frozen, missing guardian
@@ -15,6 +18,7 @@
 import { stringToHex } from "@meshsdk/core";
 import {
   auditRows,
+  BACKUP_RELEASE_REASON,
   EscrowContract,
   parseUtxoDatum,
   type EscrowState,
@@ -93,6 +97,15 @@ async function main(): Promise<void> {
   const guardian = await devnetRole(devnet, "guardian", 2);
   const attacker = await devnetRole(devnet, "stranger", 3);
   const operator = await devnetRole(devnet, "operator (fee payer)", 4);
+  // The recovery wallet is derived from a *separate mnemonic* (BACKUP_MNEMONIC
+  // in .env.local), not another account of the demo phrase: losing the main
+  // key must leave this one intact.
+  const backup = await devnetRole(
+    devnet,
+    "builder backup wallet (separate phrase)",
+    0,
+    devnet.backupMnemonic,
+  );
 
   const funding = await fundDevnetRoles(devnet, [
     treasury,
@@ -140,7 +153,7 @@ async function main(): Promise<void> {
   }
 
   console.log("\nRoles");
-  for (const r of [treasury, builder, guardian, attacker, operator]) {
+  for (const r of [treasury, builder, guardian, attacker, operator, backup]) {
     console.log(`  ${r.name.padEnd(24)} ${r.address}`);
   }
   console.log(`  ${"escrow script".padEnd(24)} ${script.address}`);
@@ -159,6 +172,7 @@ async function main(): Promise<void> {
     clientWallet: treasury.wallet,
     builderPkh: builder.pkh,
     payoutAddress: builder.address,
+    backupPayoutAddress: backup.address,
     guardians: [guardian.pkh],
     milestone: milestoneA,
     // 32 ADA keeps every continuation well above min-UTxO as the audit grows.
@@ -285,6 +299,7 @@ async function main(): Promise<void> {
     clientWallet: treasury.wallet,
     builderPkh: builder.pkh,
     payoutAddress: builder.address,
+    backupPayoutAddress: backup.address,
     guardians: [guardian.pkh],
     milestone: milestoneB,
     locked: 10n * ADA,
@@ -343,12 +358,119 @@ async function main(): Promise<void> {
   }
   record("B4 proof rejected: 10 ADA refunded, escrow closed", refund);
 
+  // ------------- escrow C: main + backup payout (key-loss recovery) ----------
+  const milestoneC = "DAO grant M3: recovery path (main and backup payout)";
+  const hexC = stringToHex(milestoneC);
+
+  const createC = await escrow.createEscrow({
+    clientWallet: treasury.wallet,
+    builderPkh: builder.pkh,
+    payoutAddress: builder.address,
+    backupPayoutAddress: backup.address,
+    guardians: [guardian.pkh],
+    milestone: milestoneC,
+    locked: 24n * ADA,
+  });
+  await waitOn(provider, createC, script.address);
+  let stateC = await stateInTx(provider, script.address, createC, hexC);
+  record(
+    "C1 lock: main payout = builder wallet, backup payout = separate backup wallet (24 ADA)",
+    createC,
+    `backup address ${backup.address}`,
+  );
+
+  const mainRelease = await escrow.approveRelease({
+    amount: 5n * ADA,
+    proof: "milestone 1 approved; ordinary payout to the main address",
+    client: treasury.wallet,
+    state: stateC,
+  });
+  await waitOn(provider, mainRelease.txHash, script.address);
+  stateC = await stateInTx(provider, script.address, mainRelease.txHash, hexC);
+  await expectPayment(provider, mainRelease.txHash, builder.address, 5n * ADA);
+  record(
+    "C2 release to the main address without the guardian (5 ADA < 12 ADA threshold): released",
+    mainRelease.txHash,
+  );
+
+  const backupBlocked = await escrow.approveRelease({
+    amount: 4n * ADA,
+    proof: "backup payout attempt without the guardian",
+    client: treasury.wallet,
+    payout: "backup",
+    state: stateC,
+    attempt: true,
+  });
+  if (backupBlocked.rejected === undefined) {
+    throw new Error(
+      "expected the ledger to refuse a backup release without a guardian",
+    );
+  }
+  record(
+    "C3 backup release (4 ADA, below the threshold) without the guardian: refused",
+    backupBlocked.txHash,
+    `ledger: ${short(backupBlocked.rejected)}`,
+  );
+
+  const backupRelease = await escrow.approveRelease({
+    amount: 4n * ADA,
+    proof: "the validator forces the backup audit reason",
+    client: treasury.wallet,
+    guardian: guardian.wallet,
+    payout: "backup",
+    state: stateC,
+  });
+  await waitOn(provider, backupRelease.txHash, script.address);
+  stateC = await stateInTx(
+    provider,
+    script.address,
+    backupRelease.txHash,
+    hexC,
+  );
+  await expectPayment(provider, backupRelease.txHash, backup.address, 4n * ADA);
+  const backupEntry = auditRows(stateC.datum)[0]!;
+  if (
+    backupEntry.action !== "release_backup" ||
+    backupEntry.detail !== BACKUP_RELEASE_REASON
+  ) {
+    throw new Error(
+      `backup payout is not logged as required: ${backupEntry.action} / ${backupEntry.detail}`,
+    );
+  }
+  record(
+    "C4 same backup release with the guardian co-signature: released and logged",
+    backupRelease.txHash,
+    `audit: ${backupEntry.action} · guardian ${backupEntry.actor.slice(0, 10)}… · "${backupEntry.detail}"`,
+  );
+
+  const thirdAddress = await escrow.approveRelease({
+    amount: 1n * ADA,
+    proof: "third-address attempt",
+    client: treasury.wallet,
+    state: stateC,
+    payTo: attacker.address,
+    attempt: true,
+  });
+  if (thirdAddress.rejected === undefined) {
+    throw new Error(
+      "expected the ledger to refuse a release to a third address",
+    );
+  }
+  record(
+    "C5 release to a third (stranger) address, neither main nor backup: refused",
+    thirdAddress.txHash,
+    `ledger: ${short(thirdAddress.rejected)}`,
+  );
+
   // ------------------------------ audit log ---------------------------------
   console.log("\nEscrow A audit log, as locked in the datum (newest first):");
   printAudit(stateA);
 
   console.log("\nEscrow B audit log before the closing refund:");
   printAudit(stateB);
+
+  console.log("\nEscrow C audit log (main + backup payout, newest first):");
+  printAudit(stateC);
 
   console.log("\n================ demo transactions ================");
   for (const row of rows) {
@@ -357,6 +479,9 @@ async function main(): Promise<void> {
   }
   console.log(
     `\nEscrow A is still open with ${ada(stateA.lovelace)} locked (what remains after A9).`,
+  );
+  console.log(
+    `Escrow C is still open with ${ada(stateC.lovelace)} locked; the 4 ADA backup payout is in the separate backup wallet.`,
   );
 }
 

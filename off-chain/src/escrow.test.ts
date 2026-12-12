@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import {
   auditRows,
   auditSlot,
+  BACKUP_RELEASE_REASON,
   datumData,
   getEscrowValidator,
   hasBundledEscrowValidator,
@@ -32,6 +33,9 @@ const clientAddress =
   "addr_test1qqlm7zksdgf99pdz4f0fek0eynyzp0pq70gts5g2de0frjy43ut8yyt492ctymumvmhtg96cpeu0dtfswtw3dp2ghxwsxyfkfr";
 const payoutAddress =
   "addr_test1vzs0r2nae22szlq3ul3h8t4u7rz9dr850mqjh98caddm4zcypzjjt";
+// A different key hash from `payoutAddress` — the recovery wallet.
+const backupPayoutAddress =
+  "addr_test1vqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqd9tg5t";
 
 function datum(): EscrowDatum {
   return {
@@ -39,6 +43,7 @@ function datum(): EscrowDatum {
     clientAddress,
     builder,
     payoutAddress,
+    backupPayoutAddress,
     guardians: [guardian],
     milestone: stringToHex("milestone 1: DAO grant shipped"),
     locked: 100_000_000n,
@@ -155,6 +160,24 @@ describe("nextDatum", () => {
     expect(thawed.frozen).toBe(false);
     expect(thawed.audit.map((e) => auditRows({ ...thawed, audit: [e] })[0]!.action))
       .toEqual(["unfreeze", "freeze"]);
+  });
+
+  it("records a backup payout with its fixed action, guardian actor and reason", () => {
+    const next = nextDatum(
+      datum(),
+      { kind: "approve-release", amount: 10_000_000n, proof: "not the log text" },
+      guardian,
+      time,
+      { backupRelease: true },
+    );
+    expect(next.released).toBe(10_000_000n);
+    expect(auditRows(next)[0]).toEqual({
+      action: "release_backup",
+      actor: guardian,
+      amount: 10_000_000n,
+      time: 1_700_000_000_000,
+      detail: BACKUP_RELEASE_REASON,
+    });
   });
 
   it("maps a refund to the 'refund' audit action", () => {

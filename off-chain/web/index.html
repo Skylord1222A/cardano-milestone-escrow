@@ -52,7 +52,7 @@
   form { display: grid; gap: 10px; }
   form + form { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 16px; }
   label { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
-  input, textarea {
+  input, textarea, select {
     width: 100%; background: #0f141a; color: var(--text);
     border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px;
     font: 14px var(--mono);
@@ -101,9 +101,11 @@
 <header>
   <h1>Milestone escrow</h1>
   <p class="sub">
-    A DAO locks a builder's grant per milestone. The payout address is fixed at lock time and only
-    the client can release; large releases need the guardian's co-signature, and the guardian can
-    freeze. Every action below is a real transaction on the local Yaci devnet.
+    A DAO locks a builder's grant per milestone. Two payout addresses — main and backup — are
+    fixed at lock time. Ordinary releases pay the main address; any backup payout needs the
+    guardian, and large main releases need the guardian too. The guardian can freeze. The backup
+    wallet uses its own separate phrase, so losing the main key does not strand the funds. Every
+    action below is a real transaction on the local Yaci devnet.
   </p>
   <div class="chip" id="scriptAddress">script · loading…</div>
 </header>
@@ -123,9 +125,12 @@
     <form id="createForm">
       <label>Milestone <input name="milestone" maxlength="200" placeholder="Milestone 3: docs site" required /></label>
       <label>Amount (ADA) <input name="locked" type="number" min="3" step="0.1" value="20" required /></label>
+      <label>Backup payout address (separate wallet)
+        <input name="backupAddress" id="backupInput" placeholder="addr_test1… (prefilled with the backup wallet)" />
+      </label>
       <button type="submit">Lock funds</button>
     </form>
-    <p class="hint">The treasury pays; the builder's address becomes the payout address for good.</p>
+    <p class="hint">The treasury pays; the builder's address is the main payout. Both payout addresses are fixed for good; the backup must be a different key.</p>
   </section>
 
   <section class="card" id="actionCard">
@@ -143,7 +148,13 @@
         <label>Release amount (ADA) — treasury
           <input name="amount" type="number" min="0.1" step="0.1" required />
         </label>
-        <label>Note (goes in the audit log)
+        <label>Pay to
+          <select name="payout">
+            <option value="main">Main payout address</option>
+            <option value="backup">Backup address — needs the guardian</option>
+          </select>
+        </label>
+        <label>Note (goes in the audit log for main releases)
           <input name="proof" maxlength="200" placeholder="milestone approved" />
         </label>
         <button type="submit">Approve &amp; release</button>
@@ -214,6 +225,7 @@
   const freezeForm = $("freezeForm");
   const unfreezeForm = $("unfreezeForm");
   const thresholdHint = $("thresholdHint");
+  const backupInput = $("backupInput");
   const auditBody = $("auditTable").querySelector("tbody");
   const walletsEl = $("wallets");
   const activityEl = $("activity");
@@ -262,7 +274,8 @@
 
   function log(kind, data) {
     if (activityEl.querySelector(".muted")) activityEl.textContent = "";
-    const note = data.guardianCoSigned ? " (guardian co-signed)"
+    const note = data.backupRelease ? " (backup payout, guardian co-signed)"
+      : data.guardianCoSigned ? " (guardian co-signed)"
       : data.closed ? " (escrow closed)" : "";
     const item = el("li", {},
       el("span", { class: "tag" }, kind),
@@ -300,6 +313,9 @@
 
   function render(state) {
     scriptAddressEl.textContent = `script · ${state.scriptAddress}`;
+    if (state.backupAddress && backupInput.value.trim() === "") {
+      backupInput.value = state.backupAddress;
+    }
     escrow = state.escrow;
     frozen = Boolean(escrow && escrow.datum.frozen);
 
@@ -347,6 +363,7 @@
     factsEl.append(
       ...fact("Milestone", d.milestone),
       ...fact("Payout address (immutable)", d.payoutAddress),
+      ...fact("Backup payout (immutable)", d.backupPayoutAddress),
       ...fact("Builder key", d.builder),
       ...fact("Guardian co-sign above", ada(d.threshold)),
       ...fact("Guardians", d.guardians.join(", "))
@@ -354,9 +371,9 @@
 
     statusHint.textContent = d.frozen
       ? "Frozen: releases and refunds are blocked until a guardian unfreezes."
-      : `Releases up to ${ada(d.threshold)} need only the treasury; anything above needs the guardian too.`;
+      : `Releases up to ${ada(d.threshold)} to the main address need only the treasury; anything above, and every backup payout, needs the guardian too.`;
 
-    thresholdHint.textContent = `Above ${ada(d.threshold)} the guardian co-signs automatically.`;
+    thresholdHint.textContent = `Above ${ada(d.threshold)}, or for any backup payout, the guardian co-signs automatically.`;
     freezeForm.hidden = d.frozen;
     unfreezeForm.hidden = !d.frozen;
     applyDisabled();
@@ -397,10 +414,18 @@
   };
 
   form("createForm", (f) =>
-    api("/api/create", { milestone: f.milestone, locked: Number(f.locked) }, "lock"));
+    api(
+      "/api/create",
+      { milestone: f.milestone, locked: Number(f.locked), backupAddress: f.backupAddress },
+      "lock",
+    ));
   form("proofForm", (f) => api("/api/proof", { proof: f.proof }, "proof"));
   form("releaseForm", (f) =>
-    api("/api/release", { amount: Number(f.amount), proof: f.proof }, "release"));
+    api(
+      "/api/release",
+      { amount: Number(f.amount), proof: f.proof, payout: f.payout },
+      "release",
+    ));
   form("refundForm", (f) => api("/api/refund", { reason: f.reason }, "refund"));
   form("freezeForm", (f) => api("/api/freeze", { reason: f.reason }, "freeze"));
   form("unfreezeForm", (f) => api("/api/unfreeze", { reason: f.reason }, "unfreeze"));

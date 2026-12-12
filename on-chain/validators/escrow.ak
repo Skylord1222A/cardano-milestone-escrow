@@ -17,18 +17,23 @@ use cardano/transaction.{
 // inline `EscrowDatum`, so no minting policy is involved. Everything that must
 // stay fixed is re-checked on EVERY spend by comparing the continuation datum
 // field by field:
-//   • client, client address, builder, payout address, guardian set,
-//   • milestone text, total locked amount, and the large-release threshold.
+//   • client, client address, builder, main and backup payout addresses,
+//     guardian set, milestone text, total locked amount, and the large-release
+//     threshold.
 // Only `released`, `frozen` and the append-only `audit` list may change, and
-// only along the paths below. The payout address is therefore immutable: a
-// release must pay it, and no path rewrites it.
+// only along the paths below. Both payout addresses are therefore immutable:
+// a release must pay one of them, and no path rewrites either.
 //
 // Rules (v1 — no AI judge, no voting):
 //   • SubmitProof: builder signs; proof text/link appended to the audit log.
 //   • ApproveRelease: client signs; `amount` <= remaining; pays `amount` to
-//     the payout address and returns the rest to this script. Releases above
-//     `large_release_threshold` (locked / 2, fixed at creation and enforced
-//     everywhere) additionally require a guardian co-signature.
+//     exactly one of the two recorded addresses and returns the rest to this
+//     script. Releases above `large_release_threshold` (locked / 2, fixed at
+//     creation and enforced everywhere) need a guardian co-signature. A
+//     release to the backup address needs a guardian co-signature at ANY
+//     amount, and its audit entry is forced to action "release_backup" with
+//     actor = the signing guardian and detail = the fixed reason below, so a
+//     backup payout cannot be recorded as an ordinary release or hidden.
 //   • RejectAndRefund: client signs; remaining funds go to the client address
 //     and the escrow closes. The refund transaction itself is the closing
 //     audit record; the open escrow's audit log lives in its datum.
@@ -60,6 +65,7 @@ pub type EscrowDatum {
   client_address: Address,
   builder: VerificationKeyHash,
   payout_address: Address,
+  backup_payout_address: Address,
   guardians: List<VerificationKeyHash>,
   milestone: ByteArray,
   locked: Int,
@@ -79,6 +85,11 @@ pub type EscrowAction {
 
 // ------------------------------ HELPERS ---------------------------------------
 // ------------------------------------------------------------------------------
+
+/// The audit detail every backup payout carries. The validator builds the
+/// continuation datum itself, so this exact text is part of the accepted
+/// transaction: a backup payout cannot be recorded with a different reason.
+const backup_release_reason = "backup payout — main address lost"
 
 /// POSIX ms from the transaction's validity lower bound; a script that needs a
 /// timestamp must not accept an open lower bound.
@@ -139,10 +150,13 @@ validator milestone_escrow {
   ) {
     expect Some(escrow) = datum
     // Creation-time invariants, re-asserted on every spend: the threshold is
-    // half of the total and the released amount never exceeds it.
+    // half of the total, the released amount never exceeds it, and the backup
+    // payout is a different address from the main one so exactly one of the
+    // two can ever pay a release.
     expect escrow.locked > 0
     expect escrow.large_release_threshold * 2 == escrow.locked
     expect escrow.released >= 0 && escrow.released <= escrow.locked
+    expect escrow.payout_address != escrow.backup_payout_address
 
     expect Some(spent) =
       list.find(tx.inputs, fn(input) { input.output_reference == input_ref })
@@ -173,19 +187,44 @@ validator milestone_escrow {
         expect list.has(signed, escrow.client)
         expect !escrow.frozen
         expect amount > 0 && amount <= remaining
-        expect
-          amount <= escrow.large_release_threshold ||
-            list.any(escrow.guardians, fn(guardian) { list.has(signed, guardian) })
-        let entry =
-          AuditEntry {
-            action: "release",
-            actor: escrow.client,
-            amount,
-            time: now,
-            detail: proof,
-          }
-        let payout = only_output_at(tx.outputs, escrow.payout_address)
+        let main_payouts =
+          list.filter(tx.outputs, fn(output) { output.address == escrow.payout_address })
+        let backup_payouts =
+          list.filter(tx.outputs, fn(output) {
+            output.address == escrow.backup_payout_address
+          })
+        // Exactly one release output, and it pays one of the two recorded
+        // addresses. A third address matches neither list, so it fails here.
+        expect 1 == list.length(main_payouts) + list.length(backup_payouts)
+        let is_backup = list.is_empty(main_payouts)
+        expect [payout] = if is_backup { backup_payouts } else { main_payouts }
         expect assets.lovelace_of(payout.value) == amount
+        let entry =
+          if is_backup {
+            // The recovery path always needs the guardian: the client cannot
+            // redirect a grant on their own. The log line names that guardian
+            // and the fixed reason, so the backup payout is visible.
+            expect Some(guardian) =
+              signer_from_guardians(escrow.guardians, signed)
+            AuditEntry {
+              action: "release_backup",
+              actor: guardian,
+              amount,
+              time: now,
+              detail: backup_release_reason,
+            }
+          } else {
+            expect
+              amount <= escrow.large_release_threshold ||
+                list.any(escrow.guardians, fn(guardian) { list.has(signed, guardian) })
+            AuditEntry {
+              action: "release",
+              actor: escrow.client,
+              amount,
+              time: now,
+              detail: proof,
+            }
+          }
         expect_continuation(
           only_output_at(tx.outputs, script_address),
           next_datum(escrow, escrow.released + amount, escrow.frozen, entry),
@@ -256,6 +295,8 @@ const guardian_vkh = #"03030303030303030303030303030303030303030303030303030303"
 
 const stranger_vkh = #"04040404040404040404040404040404040404040404040404040404"
 
+const backup_vkh = #"05050505050505050505050505050505050505050505050505050505"
+
 const test_script = #"09090909090909090909090909090909090909090909090909090909"
 
 fn script_address() -> Address {
@@ -270,6 +311,10 @@ fn payout_address() -> Address {
   address.from_verification_key(builder_vkh)
 }
 
+fn backup_address() -> Address {
+  address.from_verification_key(backup_vkh)
+}
+
 fn stranger_address() -> Address {
   address.from_verification_key(stranger_vkh)
 }
@@ -280,6 +325,7 @@ fn escrow_datum() -> EscrowDatum {
     client_address: client_address(),
     builder: builder_vkh,
     payout_address: payout_address(),
+    backup_payout_address: backup_address(),
     guardians: [guardian_vkh],
     milestone: "milestone-1: demo shipped",
     locked: 100_000_000,
@@ -469,6 +515,129 @@ test large_release_with_guardian_succeeds() {
     ApproveRelease { amount: 60_000_000, proof: "proof-1" },
     tx,
   )
+}
+
+test backup_release_without_guardian_fails() fail {
+  let datum = escrow_datum()
+  let next =
+    expected_datum(
+      datum,
+      10_000_000,
+      False,
+      entry(
+        "release_backup",
+        guardian_vkh,
+        10_000_000,
+        "backup payout — main address lost",
+      ),
+    )
+  let tx =
+    tx_with(
+      datum,
+      100_000_000,
+      [pay(backup_address(), 10_000_000), keep(script_address(), next, 90_000_000)],
+      [client_vkh],
+    )
+  run(
+    datum,
+    100_000_000,
+    ApproveRelease { amount: 10_000_000, proof: "proof-1" },
+    tx,
+  )
+}
+
+test backup_release_with_guardian_succeeds() {
+  let datum = escrow_datum()
+  let next =
+    expected_datum(
+      datum,
+      10_000_000,
+      False,
+      entry(
+        "release_backup",
+        guardian_vkh,
+        10_000_000,
+        "backup payout — main address lost",
+      ),
+    )
+  let tx =
+    tx_with(
+      datum,
+      100_000_000,
+      [pay(backup_address(), 10_000_000), keep(script_address(), next, 90_000_000)],
+      [client_vkh, guardian_vkh],
+    )
+  run(
+    datum,
+    100_000_000,
+    ApproveRelease { amount: 10_000_000, proof: "proof-1" },
+    tx,
+  )
+}
+
+test backup_release_with_wrong_reason_fails() fail {
+  let datum = escrow_datum()
+  let next =
+    expected_datum(
+      datum,
+      10_000_000,
+      False,
+      entry(
+        "release_backup",
+        guardian_vkh,
+        10_000_000,
+        "main address lost, trust me",
+      ),
+    )
+  let tx =
+    tx_with(
+      datum,
+      100_000_000,
+      [pay(backup_address(), 10_000_000), keep(script_address(), next, 90_000_000)],
+      [client_vkh, guardian_vkh],
+    )
+  run(
+    datum,
+    100_000_000,
+    ApproveRelease { amount: 10_000_000, proof: "proof-1" },
+    tx,
+  )
+}
+
+test backup_release_logged_as_ordinary_release_fails() fail {
+  let datum = escrow_datum()
+  let next =
+    expected_datum(
+      datum,
+      10_000_000,
+      False,
+      entry(
+        "release",
+        guardian_vkh,
+        10_000_000,
+        "backup payout — main address lost",
+      ),
+    )
+  let tx =
+    tx_with(
+      datum,
+      100_000_000,
+      [pay(backup_address(), 10_000_000), keep(script_address(), next, 90_000_000)],
+      [client_vkh, guardian_vkh],
+    )
+  run(
+    datum,
+    100_000_000,
+    ApproveRelease { amount: 10_000_000, proof: "proof-1" },
+    tx,
+  )
+}
+
+test main_and_backup_addresses_must_differ() fail {
+  let datum =
+    EscrowDatum { ..escrow_datum(), backup_payout_address: payout_address() }
+  let tx = tx_with(datum, 100_000_000, [], [guardian_vkh])
+  run(datum, 100_000_000, Freeze { reason: "audit" }, tx)
 }
 
 test release_when_frozen_fails() fail {
