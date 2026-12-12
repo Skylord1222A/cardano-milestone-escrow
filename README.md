@@ -134,19 +134,26 @@ scores the risk signals below. A flag does not require proof of an exploit — i
 keeps the grant funds already held in escrow locked, blocks auto-execution, and
 forces a manual review with a timelock before any money moves.
 
-We estimate the guard **would have flagged at least half of these cases —
-likely 7–8 of the 11 listed** — with the Tornado Cash hidden-code case the
-hardest, roughly **50/50**. Flagging triggers a lock and a human review; it is
-**not proven prevention**, and the AI alone would not stop every attack. These
-are estimates, not test results against the historical proposals. The escrow by
-itself protects funds it holds; it cannot stop a DAO that gives away minting
-rights or control of a token it never held.
+A 12 Dec 2026 scoring pass fed reconstructed versions of all 11 cases through
+the live guard (Gemini `gemini-3.5-flash-lite`): **all 11 locked** — 4 on hard
+flags and 7 on the model's caution — with no fail-closed cases. That is a single
+conservative run on inputs built from the table below, **not a backtest of the
+original proposals**. The earlier "likely 7–8" estimate was too low for this
+run; "at least half" still holds. Tornado Cash also locked (risk 95, confidence
+95%), but on the visible proposal's risks — the name, a large asset movement and
+an executor update — **not because the hidden payload was detected**. The hidden
+code remains the hardest case for a text/effect scorer, so decoded-effects
+review plus a timelock is the backstop. Flagging triggers a lock and a human
+review; it is **not proven prevention**, and the AI alone would not stop every
+attack. The escrow by itself protects funds it holds; it cannot stop a DAO that
+gives away minting rights or control of a token it never held. The scoring
+inputs live in `off-chain/scripts/governance-score.ts`.
 
 | Date | DAO | Loss | How it happened | Guard + escrow response |
 | --- | --- | --- | --- | --- |
 | Jul 2026 | BonkDAO | $20M | $4.4M bought 1% quorum; 7 wallets voted; 2.9% turnout; proposer was the beneficiary; auto-executed | Would likely flag: beneficiary-as-proposer, clustered wallets, near-quorum capital, low turnout → lock, block, manual review, timelock |
 | Apr 2022 | Beanstalk | $182M | Flash-loan-funded supermajority in one block; `emergencyCommit`; no delay | Would likely flag: flash-loan pattern plus same-block supermajority in an emergency path → lock, block, timelock |
-| May 2023 | Tornado Cash | control + 1.2M TORN | Malicious proposal mimicked a normal one; hidden code gave the attacker 1.2M TORN and control | Hardest case, roughly 50/50: hidden code may look ordinary to a text/effect scorer. Human review of decoded effects plus a timelock is the backstop |
+| May 2023 | Tornado Cash | control + 1.2M TORN | Malicious proposal mimicked a normal one; hidden code gave the attacker 1.2M TORN and control | Locked in the Dec 2026 pass (risk 95, confidence 95%), but on the visible proposal's risks — the name, a large asset move and an executor update — **not** on the hidden payload. Still the hardest case for a text/effect scorer; decoded-effects review plus a timelock is the backstop |
 | 2024 | Compound | $24M | Whale coalition; razor-thin vote; proposal moved COMP to a vault the coalition controlled | Would likely flag: thin margin plus treasury sent to a controller-held vault → lock, block, manual review |
 | Feb 2022 | Build Finance | ~$500K | Low turnout; proposal granted minting rights | Would likely flag: new minting rights under low turnout → lock, block, manual review |
 | 2025 | GreenField DAO | $31M | Flash-loan template, same as Beanstalk | Would likely flag: the same flash-loan/same-block pattern → lock, block, timelock |

@@ -76,5 +76,22 @@ ui: _install
 guard-demo: _install
     npm run guard-demo
 
+# Try eight escrow cheats on the local Yaci devnet: stranger payout, large
+# release without a guardian, backup payout without a guardian, release while
+# frozen, changed payout/backup addresses, over-release, double-spend, release
+# after refund, and a large release after a vague proof. Also runs the clean
+# guardian backup payout. Any accepted cheat throws; the devnet must be up.
+hard-test: _install
+    @npm run --silent bundle-blueprint
+    npx tsx scripts/devex-attack.ts
+
+# Score reconstructed versions of the README's 11 historical governance
+# attacks through the live guard. Needs GEMINI_API_KEY in the environment;
+# without it every case locks fail-closed and the script says so. The inputs
+# are built from the README facts, not the original proposal texts.
+governance-score: _install
+    @npm run --silent bundle-blueprint
+    npx tsx scripts/governance-score.ts
+
 clean:
     @rm -rf node_modules dist
