@@ -68,5 +68,13 @@ demo: _install
 ui: _install
     npm run ui
 
+# Score three DAO proposals with Gemini before any escrow funding: a Bonk-style
+# proposal that must lock, a small clean grant that runs the normal escrow flow,
+# and a large clean grant that enters escrow and is released with the guardian.
+# Needs GEMINI_API_KEY in the environment; without it every case locks
+# fail-closed. Run from WSL.
+guard-demo: _install
+    npm run guard-demo
+
 clean:
     @rm -rf node_modules dist

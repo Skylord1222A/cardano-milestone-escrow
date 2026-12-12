@@ -32,6 +32,8 @@
     "start": "tsx src/cli.ts",
     "predemo": "npm run bundle-blueprint",
     "demo": "tsx src/demo.ts",
+    "preguard-demo": "npm run bundle-blueprint",
+    "guard-demo": "tsx src/guard-demo.ts",
     "preui": "npm run bundle-blueprint",
     "ui": "tsx src/server.ts",
     "pretest": "npm run bundle-blueprint",

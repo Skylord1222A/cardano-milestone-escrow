@@ -7,7 +7,9 @@ two addresses recorded at creation can ever receive the money.
 
 On chain: [`on-chain/validators/escrow.ak`](../on-chain/validators/escrow.ak).
 Off chain: [`off-chain/src/escrow.ts`](../off-chain/src/escrow.ts) (MeshJS
-bindings), [`off-chain/src/demo.ts`](../off-chain/src/demo.ts) (devnet story),
+bindings), [`off-chain/src/guard.ts`](../off-chain/src/guard.ts) (AI proposal
+guard), [`off-chain/src/demo.ts`](../off-chain/src/demo.ts) (devnet story),
+[`off-chain/src/guard-demo.ts`](../off-chain/src/guard-demo.ts) (guard cases),
 [`off-chain/src/server.ts`](../off-chain/src/server.ts) + `web/index.html` (one
 page UI).
 
@@ -152,10 +154,83 @@ the action. The off-chain encoder must keep that split.
   local evaluation: the transaction is built and submitted, and the node's
   refusal (with a real transaction hash) is the evidence the rule holds.
 
+## AI proposal guard (off-chain, advisory, fail-closed)
+
+The guard is the app-level gate **before** `createEscrow`. It does not change the
+validator and cannot move funds. Its only powers are `allow` (the proposal may
+enter the escrow flow) and `lock` (the funds stay blocked pending human review).
+`allow` is never a payout approval: the escrow's proof, guardian-co-sign and
+fixed-payout-address rules still apply.
+
+### Signals
+
+Computed deterministically in code and also given to Gemini:
+
+| signal | meaning |
+| --- | --- |
+| amount % of treasury | grant size relative to the DAO treasury |
+| proposer == beneficiary | self-dealing |
+| turnout % | share of governance power that voted |
+| quorum margin | turnout minus quorum, in percentage points |
+| timing | holiday submission, voting window under 24 h (rushed), under 6 h to vote end (last-minute) |
+| milestone | present or absent, and concrete proof plan vs vague |
+
+Gemini (`gemini-3.5-flash-lite`) returns a 0–100 risk score, a 0–100 confidence,
+an `allow`/`lock` recommendation, and reasons. The key comes from
+`GEMINI_API_KEY`, is sent in the `x-goog-api-key` header, and is never written,
+logged or placed in a URL.
+
+### Decision rules (enforced in code)
+
+1. **Fail closed**: missing key, HTTP error, timeout, non-JSON body, malformed
+   schema, or out-of-range score → `lock` with `failClosed = true`.
+2. **Confidence**: below 80% → `lock`.
+3. **Hard red flags** → `lock` even if the model recommends `allow`:
+   - large amount (≥ 20% of the treasury) **and** low turnout (< 10%);
+   - proposer == beneficiary;
+   - quorum margin ≤ 2 percentage points;
+   - no milestone.
+4. **Model lock**: a `lock` recommendation is honored; the model can always
+   lock. It can never approve a large payout by itself.
+5. Otherwise → `allow`, which only permits funding an escrow.
+
+### Human review and timelock
+
+A locked proposal cannot fund until a guardian records an **approve** review
+with a written reason (at least 8 characters) in the guard's append-only review
+log, and the approval timelock elapses (24 h by default). A rejection keeps it
+blocked. The review record includes the proposal, guardian, decision, written
+reason, time, timelock end, model score/confidence, and hard-flag codes. The log
+can be persisted as JSONL; without an audit path it is in-memory, so a
+production caller must persist it.
+
+An approved locked proposal still goes **into escrow first**, never directly to
+the proposer: `createEscrow` fixes the payout addresses and locks the amount,
+then release needs milestone proof, a guardian co-signature above the threshold,
+and a recorded payout address. The validator does not enforce AI decisions or
+proof-before-release ordering; those are app-level policy, so the funding and
+release code must check `fundingStatus` and the audit log.
+
+### Live cases
+
+`just -f off-chain/Justfile guard-demo` on the Yaci devnet:
+
+1. Bonk-style (30% of treasury, self-dealing, 2.9% turnout, 0.1-point margin,
+   holiday/last-minute, no milestone) → **lock**, no escrow, guardian rejection
+   recorded.
+2. Small clean grant (1%, separate proposer/builder, concrete milestone) →
+   **allow**, normal escrow and release/refund.
+3. Large clean grant (22%, concrete milestone) → **allow into escrow** (the
+   creation tx pays the script, not the proposer), proof, 130 ADA release
+   refused without the guardian and released with the co-signature.
+
 ## Known v1 limits
 
-- No AI judge and no voting: the client/treasurer decides, and the guardian is
-  a human second key.
+- No on-chain AI judge and no voting: the guard is off-chain and advisory, so a
+  caller must enforce its funding gate; the client/treasurer still decides, and
+  the guardian is a human second key.
+- The guard's review log is app-level; the escrow's public audit log is the
+  on-chain datum. Persist the review log if it must survive the process.
 - The chain can enforce that the two payout addresses differ, not that the
   backup is a different seed phrase. Using an independent phrase is an
   operational rule; the demo follows it (`BACKUP_MNEMONIC`).

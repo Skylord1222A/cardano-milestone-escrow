@@ -56,6 +56,37 @@ A backup payout cannot be hidden: the validator builds the continuation itself, 
 
 The backup address must be a **separate wallet with its own phrase**. If it reused the main key, losing that key would lose both addresses. In the devnet demo the backup wallet is derived from its own `BACKUP_MNEMONIC` in the gitignored `off-chain/.env.local`, independent of the `MNEMONIC` behind the main payout wallet. **Losing the main key does not mean the funds are stuck**: the guardian co-signs a backup payout, which is logged publicly. Demo cases C1–C5 cover the lock with both addresses, a release to main, a backup release refused without the guardian, a backup release with the guardian (released and logged), and a release to a stranger (refused).
 
+## AI proposal guard (off-chain)
+
+Before a DAO proposal can fund an escrow, [`off-chain/src/guard.ts`](off-chain/src/guard.ts) scores it. The guard is advisory in one direction only: it can **lock** funds, never approve a large payout by itself. Gemini (`gemini-3.5-flash-lite`) returns a 0–100 risk score with reasons over deterministic signals computed in code:
+
+- amount as a share of the treasury;
+- proposer == beneficiary (self-dealing);
+- turnout and the quorum margin;
+- timing: holiday, last-minute, rushed window;
+- whether the milestone and proof plan are concrete or vague.
+
+The guard is **fail-closed**. No `GEMINI_API_KEY` → lock. Any HTTP, JSON or schema error → lock. Confidence below 80% → lock. Any hard red flag → lock even if the model says allow:
+
+- large amount **and** low turnout;
+- proposer == beneficiary;
+- quorum cleared by a hair (2 percentage points or less);
+- no milestone.
+
+The model can also lock on its own. An `allow` only means the proposal may **enter escrow**; it is not a payout. Release still needs milestone proof, a guardian co-signature above the threshold, and one of the two payout addresses fixed at creation. The API key is read from the environment, sent in the `x-goog-api-key` header, and never written, logged or printed.
+
+A locked proposal needs a human guardian review with a written reason in the guard's append-only review log, plus an approval timelock (24 h by default), before it can fund. Approval never pays the proposer directly: the funds still enter escrow first. The three live cases run from WSL with the key in the environment:
+
+```bash
+just -f off-chain/Justfile guard-demo
+```
+
+1. **Bonk-style**: 30% of the treasury, proposer == beneficiary, 2.9% turnout, quorum by 0.1 points, holiday/last-minute timing, no milestone → **lock**, no escrow created, guardian review recorded.
+2. **Small clean grant**: 1% of the treasury, separate proposer and builder, clear milestone → **allow**, normal escrow, 2 ADA released below the threshold, remainder refunded.
+3. **Large clean grant**: 22% of the treasury, separate proposer and builder, clear milestone → **allow into escrow** (not a direct payout), proof submitted, 130 ADA release refused without the guardian and released with the co-signature.
+
+The demo prints every transaction hash. The guard is app-level policy: the validator does not enforce proof-before-release ordering or the AI decision, so a caller must use `fundingStatus` before building the funding transaction.
+
 ## contracts-library (beta)
 
 The gift card is gated by a **Settings** instance from IOG's [contracts-library](https://github.com/input-output-hk/contracts-library): while its `pause_protocol` flag is `true`, no gift card can be redeemed. The Settings validator ships precompiled in `@contracts-library/meshjs`, so it isn't in `blueprint/plutus.json`. Drive it from the off-chain component, launching Settings before creating any gift card:
@@ -89,11 +120,14 @@ To target a different network, edit that one line to `preview`, `preprod`, or `m
 
 ## Governance attacks this design would have flagged
 
-> **Status: design intent, not a shipped feature.** The escrow core (lock,
-> immutable payout, guardian co-sign above half, freeze/unfreeze, refund, audit
-> log) is built and tested. The **AI proposal guard described here is the next
-> feature after the core escrow — it is not built or tested yet.** Everything
-> below is what it is *designed* to do, not proof of prevention.
+> **Status: the guard is now built, off-chain and advisory.** The escrow core
+> (lock, immutable payout, guardian co-sign above half, freeze/unfreeze, refund,
+> audit log) is on chain and tested. The **AI proposal guard** described here is
+> implemented in `off-chain/src/guard.ts`, with fail-closed locking, a human
+> guardian review and a timelock; the devnet demo exercises its three cases.
+> The historical estimates below are calibrated expectations from the scoring
+> signals, not a backtest of those proposals, and the guard cannot prevent an
+> attack that never touches escrowed funds.
 
 The intended flow: the guard reads a governance proposal before it executes and
 scores the risk signals below. A flag does not require proof of an exploit — it
@@ -103,12 +137,12 @@ forces a manual review with a timelock before any money moves.
 We estimate the guard **would have flagged at least half of these cases —
 likely 7–8 of the 11 listed** — with the Tornado Cash hidden-code case the
 hardest, roughly **50/50**. Flagging triggers a lock and a human review; it is
-**not proven prevention**, and the AI alone would not stop every attack. Since
-the guard is unbuilt, these are design expectations, not test results. The
-escrow by itself protects funds it holds; it cannot stop a DAO that gives away
-minting rights or control of a token it never held.
+**not proven prevention**, and the AI alone would not stop every attack. These
+are estimates, not test results against the historical proposals. The escrow by
+itself protects funds it holds; it cannot stop a DAO that gives away minting
+rights or control of a token it never held.
 
-| Date | DAO | Loss | How it happened | Guard + escrow response (design intent) |
+| Date | DAO | Loss | How it happened | Guard + escrow response |
 | --- | --- | --- | --- | --- |
 | Jul 2026 | BonkDAO | $20M | $4.4M bought 1% quorum; 7 wallets voted; 2.9% turnout; proposer was the beneficiary; auto-executed | Would likely flag: beneficiary-as-proposer, clustered wallets, near-quorum capital, low turnout → lock, block, manual review, timelock |
 | Apr 2022 | Beanstalk | $182M | Flash-loan-funded supermajority in one block; `emergencyCommit`; no delay | Would likely flag: flash-loan pattern plus same-block supermajority in an emergency path → lock, block, timelock |
