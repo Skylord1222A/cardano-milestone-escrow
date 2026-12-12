@@ -28,7 +28,7 @@ just clean    # Remove build artifacts
 
 A static, read-only evidence dashboard for judges lives in [`docs/index.html`](docs/index.html). It makes no RPC calls, needs no wallet or key, and is a snapshot of the 12 Dec 2026 hardening run at commit `0143483`.
 
-**Public URL (pending GitHub Pages enablement):** [https://skylord1222a.github.io/cardano-milestone-escrow/](https://skylord1222a.github.io/cardano-milestone-escrow/) — enable it once with **Settings → Pages → Deploy from a branch → `master` → `/docs`**. The dashboard itself is already committed under `docs/`; no build step is required.
+**Live dashboard:** [https://skylord1222a.github.io/cardano-milestone-escrow/](https://skylord1222a.github.io/cardano-milestone-escrow/)
 
 The page includes the BonkDAO story, the three live guard results, all 11 governance cases with risk/confidence, the 8/8 refused cheat attempts, the backup payout, the audited escrow flow, the test split including the one known gift-card faucet failure, and the honest limits.
 
