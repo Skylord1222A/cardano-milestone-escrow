@@ -78,3 +78,38 @@ The active network is controlled by a single variable — `CARDANO_NETWORK` in [
 CARDANO_NETWORK=preview
 ```
 To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a [Demeter](https://demeter.run) API key for that network (`DEMETER_API_KEY`) — set it alongside `CARDANO_NETWORK` in `.env`.
+
+## Governance attacks this design would have flagged
+
+> **Status: design intent, not a shipped feature.** The escrow core (lock,
+> immutable payout, guardian co-sign above half, freeze/unfreeze, refund, audit
+> log) is built and tested. The **AI proposal guard described here is the next
+> feature after the core escrow — it is not built or tested yet.** Everything
+> below is what it is *designed* to do, not proof of prevention.
+
+The intended flow: the guard reads a governance proposal before it executes and
+scores the risk signals below. A flag does not require proof of an exploit — it
+keeps the grant funds already held in escrow locked, blocks auto-execution, and
+forces a manual review with a timelock before any money moves.
+
+We estimate the guard **would have flagged at least half of these cases —
+likely 7–8 of the 11 listed** — with the Tornado Cash hidden-code case the
+hardest, roughly **50/50**. Flagging triggers a lock and a human review; it is
+**not proven prevention**, and the AI alone would not stop every attack. Since
+the guard is unbuilt, these are design expectations, not test results. The
+escrow by itself protects funds it holds; it cannot stop a DAO that gives away
+minting rights or control of a token it never held.
+
+| Date | DAO | Loss | How it happened | Guard + escrow response (design intent) |
+| --- | --- | --- | --- | --- |
+| Jul 2026 | BonkDAO | $20M | $4.4M bought 1% quorum; 7 wallets voted; 2.9% turnout; proposer was the beneficiary; auto-executed | Would likely flag: beneficiary-as-proposer, clustered wallets, near-quorum capital, low turnout → lock, block, manual review, timelock |
+| Apr 2022 | Beanstalk | $182M | Flash-loan-funded supermajority in one block; `emergencyCommit`; no delay | Would likely flag: flash-loan pattern plus same-block supermajority in an emergency path → lock, block, timelock |
+| May 2023 | Tornado Cash | control + 1.2M TORN | Malicious proposal mimicked a normal one; hidden code gave the attacker 1.2M TORN and control | Hardest case, roughly 50/50: hidden code may look ordinary to a text/effect scorer. Human review of decoded effects plus a timelock is the backstop |
+| 2024 | Compound | $24M | Whale coalition; razor-thin vote; proposal moved COMP to a vault the coalition controlled | Would likely flag: thin margin plus treasury sent to a controller-held vault → lock, block, manual review |
+| Feb 2022 | Build Finance | ~$500K | Low turnout; proposal granted minting rights | Would likely flag: new minting rights under low turnout → lock, block, manual review |
+| 2025 | GreenField DAO | $31M | Flash-loan template, same as Beanstalk | Would likely flag: the same flash-loan/same-block pattern → lock, block, timelock |
+| 2025 | UPCX | $70M | Governance hijack | Likely flagged on the takeover-shaped control transfer; public detail is thin, so confidence is lower → lock, block, manual review |
+| Jun 2026 | Token of Power | $1.58M | Bought >50% of a 16,384-token supply; minted 10B tokens in one transaction | Would likely flag: supply concentration plus a one-transaction mint → block auto-execution, manual review. Escrow covers locked grant funds, not a permissionless token's own mint |
+| Jul 2026 | BarnBridge | $776K | Dormant DAO; quorum bought for ~$600 | Would likely flag: dormancy plus cheap quorum purchase → lock, block, manual review |
+| Aug 2026 | Term Finance | ~$8.5M | Proposal reduced governance delays to zero, then drained | Would likely flag: delay-to-zero is a direct timelock-bypass signal → lock, block; the escrow timelock keeps a floor |
+| Sep 2026 | Neutron | — | Staked 31.6M tokens 11 minutes before voting ended; 84.7% of yes votes from one voter | Would likely flag: last-minute stake plus single-voter dominance → lock, block, manual review |
